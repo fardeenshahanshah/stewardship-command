@@ -1,8 +1,8 @@
-# Stewardship Command — Antibiotic Stewardship & PK/PD Simulator
+# Antibiotic Stewardship Simulator
 
 > **Live Demo:** [https://fardeenshahanshah.github.io/stewardship-command/](https://fardeenshahanshah.github.io/stewardship-command/)
 
-![Stewardship Command Light-Mode Dashboard](docs/dashboard.png)
+![Antibiotic Stewardship Simulator Dashboard](docs/dashboard.png)
 
 > **Educational Simulation Only:** This project uses simplified mock mathematical models for learning antibiotic stewardship and pharmacodynamics concepts. It is **not** clinical training, prescribing guidance, or medical advice.
 
@@ -10,23 +10,18 @@
 
 ## What It Does
 
-**Stewardship Command** is a clean, browser-based educational simulator that makes the hidden three-way balancing act of hospital antibiotic stewardship visible in real time over a 5-day Gram-negative urosepsis case (*Escherichia coli*):
+**Antibiotic Stewardship Simulator** is a clean, browser-based educational sandbox that makes the three-way balancing act of hospital antibiotic stewardship visible in real time over a 5-day Gram-negative urosepsis case (*Escherichia coli*):
 
 1. **Infection & Sepsis Control** — Track live infection clearance rate (`%` cleared & $\log_{10}$/day) alongside a plain-English **Sepsis Shock** indicator (fever, blood pressure, lactate).
 2. **Preventing Superbugs (Resistance)** — Keep plasma antibiotic levels above the amber **Superbug Danger Zone (Mutant Selection Window)** so resistant mutants cannot multiply and take over.
-3. **Protecting Kidneys & Gut Health** — Narrow from broad-spectrum IV therapy to targeted antibiotics once lab results arrive to spare kidney clearance (`CrCl`) and healthy gut microbiome diversity (*C. difficile* risk).
+3. **Protecting Kidneys & Gut Health** — Narrow from broad-spectrum IV therapy to targeted antibiotics once lab results arrive to spare kidney filtration (`CrCl`) and healthy gut microbiome diversity (*C. difficile* risk).
 
 ### Key Features
-- **Clean 3-Zone Light Interface**: Single top bar (`Simulation` vs. `Lab & Microscope` tabs), three plain-English health pillar cards above two synchronized Canvas charts, and one unified step-by-step **Guide & Action** panel.
-- **6 Guided Clinical Milestones**:
-  1. Draw blood sample (cultures) before starting antibiotics
-  2. Start timely carbapenem-sparing empiric IV coverage
-  3. Review the 12-hour preliminary Gram stain clue
-  4. Narrow to targeted IV Ceftriaxone once the 34-hour sensitivity report arrives
-  5. Run a Day 3 kidney & dose safety audit during transient sepsis-associated AKI
-  6. Step down to renally adjusted oral Ciprofloxacin and lock a 7-day finish plan
-- **Guided Autopilot Demo**: Runs the full 6-stage course through the exact same `SimAction` pipeline as a human learner and finishes with a **`100 / 100` (`Excellent`)** scorecard.
-- **Pure-Function Math Engine & Scorecard**: Every pharmacokinetic equation, 4th-order Runge-Kutta (RK4) bacterial ODE step, physiology model, stage rule, and 11-item clinical scorecard lives in pure TypeScript modules with zero DOM dependencies.
+- **Clean 3-Zone Light Interface**: Single top navigation bar (`Simulation`, `Lab & Microscope`, `Model & References`), three plain-English health pillar cards above two synchronized Canvas charts, and one unified step-by-step **Guide & Action** panel.
+- **Live Lab-Ready Pop-up Alerts**: Floating microbiology notifications alert you the moment the 12-hour Gram stain, 22-hour rapid species ID (*E. coli*), and 34-hour full antibiotic sensitivity report (AST/MIC) arrive.
+- **Plain-English 3-Pillar Report Card**: Scores 11 stewardship & pharmacology metrics out of 100 grouped clearly under *1. Clearing the Infection* (`42 pts`), *2. Preventing Superbugs* (`20 pts`), and *3. Protecting Kidneys & Gut* (`38 pts`).
+- **Built-in Model, Assumptions & References Page**: Transparently documents the underlying 1-compartment PK, Hill/$E_{\max}$, and RK4 ODE equations, key clinical caveats (such as MIC vs. MPC in hospital practice), and foundational scientific literature.
+- **Guided Autopilot Demo**: Runs all 6 stages through the exact same `SimAction` pipeline as a human learner and finishes with a **`100 / 100` (`Excellent`)** report card.
 
 ---
 
@@ -64,25 +59,25 @@ src/
 │   └── labs.ts             Progressive Gram stain (12h), rapid ID (22h) & AST/MIC (34h) reveal logic
 ├── procedure/
 │   ├── stages.ts           6-stage workflow, latching sub-tasks & contextual coach hints
-│   ├── debrief.ts          Pure buildDebrief(summary) -> 0-100 score, grade & 11 teaching points
+│   ├── debrief.ts          Pure buildDebrief(summary) -> 0-100 score, grade & 3-pillar report card
 │   └── demo.ts             Autopilot demo driver & deliberately bad clinical case verification script
-├── state/store.ts          Pure reducer + fixed-step simulation engine + in-memory store
+├── state/store.ts          Pure reducer + fixed-step simulation engine + lab pop-up alerts + store
 ├── viz/                    High-DPI light-mode Canvas renderers (PK/PD chart, ODE chart, bright-field slide)
-├── ui/                     Simplified 3-pillar dashboard shell & airy light CSS
+├── ui/                     Simplified 3-pillar dashboard, lab pop-up, references page & airy light CSS
 └── audio/monitorAudio.ts   Optional Web Audio clinical alert cues
-tests/                      21 Vitest unit & end-to-end simulation tests
+tests/                      22 Vitest unit & end-to-end simulation tests
 ```
 
 ---
 
 ## Test Coverage
 
-**21 / 21 tests passing** across 5 Vitest suites (`npm test`):
-- `tests/pkpd.test.ts` (6 tests) — `CrCl` elimination scaling, IV infusion & PO absorption kinetics, Hill/Emax EC50 monotonicity, MSW classification, renal dosing audit
-- `tests/population.test.ts` (5 tests) — logistic growth, supra-MPC biphasic persister tail & eradication, MSW resistant mutant amplification, Gram-positive Vancomycin inactivity, clearance % & $\log_{10}$/day clearance rate
+**22 / 22 tests passing** across 5 Vitest suites (`npm test`):
+- `tests/pkpd.test.ts` (6 tests) — `CrCl` elimination scaling, IV infusion & PO absorption kinetics, Hill/$E_{\max}$ EC50 monotonicity, MSW classification, renal dosing audit
+- `tests/population.test.ts` (5 tests) — logistic growth, supra-MPC biphasic persister tail & eradication, MSW resistant mutant amplification, Gram-positive Vancomycin inactivity, clearance `%` & $\log_{10}$/day clearance rate
 - `tests/physiology.test.ts` (4 tests) — septic shock alarm, clinical stabilization for oral switch, Meropenem vs. Ceftriaxone gut microbiome collateral damage, synthetic ECG
-- `tests/stages.test.ts` (3 tests) — tool unlock gating, progressive lab turnaround timeline, culture-before-antibiotics tracking
-- `tests/debrief_and_demo.test.ts` (3 tests) — headless end-to-end autopilot demo (`Excellent`, score ≥ 90), deliberately bad MSW + nephrotoxic case (`Needs work`, score < 50), and early-abort (`Incomplete`)
+- `tests/stages.test.ts` (4 tests) — tool unlock gating, progressive lab turnaround timeline, culture-before-antibiotics tracking, lab-ready pop-up firing & dismissal at 12h/22h/34h
+- `tests/debrief_and_demo.test.ts` (3 tests) — headless end-to-end autopilot demo (`Excellent`, 3-pillar totals verified), deliberately bad MSW + nephrotoxic case (`Needs work`, score < 50), and early-abort (`Incomplete`)
 
 ---
 

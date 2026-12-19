@@ -2,15 +2,26 @@ import { BACTERIA_CONFIG, SCORING_CONFIG } from '../config/clinical';
 
 export type DebriefStatus = 'ok' | 'warn' | 'bad';
 export type DebriefGrade = 'Excellent' | 'Good' | 'Acceptable' | 'Needs work' | 'Incomplete';
+export type DebriefPillar = 'infection' | 'superbugs' | 'health';
 
 export interface DebriefItem {
   readonly id: string;
+  readonly pillar: DebriefPillar;
   readonly label: string;
   readonly value: string;
   readonly status: DebriefStatus;
   readonly points: number;
   readonly maxPoints: number;
   readonly teachingPoint: string;
+}
+
+export interface PillarBreakdown {
+  readonly pillar: DebriefPillar;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly points: number;
+  readonly maxPoints: number;
+  readonly items: readonly DebriefItem[];
 }
 
 export interface CaseSummary {
@@ -44,51 +55,58 @@ export interface DebriefResult {
   readonly grade: DebriefGrade;
   readonly headline: string;
   readonly items: readonly DebriefItem[];
+  readonly pillars: readonly PillarBreakdown[];
 }
 
 /**
- * Pure clinical debrief scoring engine: buildDebrief(summary) -> score, grade, headline, items.
+ * Pure clinical scorecard engine: buildDebrief(summary) -> score, grade, plain-English headline,
+ * 11 plain-English items, and 3-pillar breakdown (Infection, Superbugs, Kidneys & Gut).
  */
 export function buildDebrief(summary: CaseSummary): DebriefResult {
   const items: DebriefItem[] = [];
 
-  // 1. Blood cultures before antibiotics (10 pts)
+  // ================= PILLAR 1: CLEARING THE INFECTION (42 pts) =================
+
+  // 1. Blood sample before medicine (10 pts)
   if (summary.culturesDrawn && summary.culturesBeforeAbx) {
     items.push({
       id: 'cultures',
-      label: 'Blood Cultures Before Antibiotics',
-      value: 'Drawn prior to 1st dose',
+      pillar: 'infection',
+      label: 'Blood Sample Before Medicine',
+      value: 'Sampled before first dose',
       status: 'ok',
       points: 10,
       maxPoints: 10,
       teachingPoint:
-        'Pre-antibiotic blood cultures maximize pathogen recovery so therapy can be narrowed safely once susceptibilities return.',
+        'Taking blood samples before starting antibiotics gives the lab a clear look at the bacteria so you can choose the exact right drug later.',
     });
   } else if (summary.culturesDrawn) {
     items.push({
       id: 'cultures',
-      label: 'Blood Cultures Before Antibiotics',
-      value: 'Drawn after antibiotics',
+      pillar: 'infection',
+      label: 'Blood Sample Before Medicine',
+      value: 'Sampled after antibiotics started',
       status: 'warn',
       points: 4,
       maxPoints: 10,
       teachingPoint:
-        'Drawing cultures after antibiotics lowers yield and risks locking the patient onto unnecessary broad-spectrum coverage.',
+        'Drawing blood after antibiotics have already started makes it harder for the lab to grow and identify the infection.',
     });
   } else {
     items.push({
       id: 'cultures',
-      label: 'Blood Cultures Before Antibiotics',
-      value: 'Not drawn',
+      pillar: 'infection',
+      label: 'Blood Sample Before Medicine',
+      value: 'No blood sample taken',
       status: 'bad',
       points: 0,
       maxPoints: 10,
       teachingPoint:
-        'Without blood cultures you fly blind—missing opportunities to confirm pathogen identity and de-escalate.',
+        'Skipping blood cultures leaves you guessing which bacteria is causing the infection and prevents safe narrowing later.',
     });
   }
 
-  // 2. Timely empiric Gram-negative coverage (10 pts)
+  // 2. Fast & smart first antibiotic (10 pts)
   if (
     summary.firstActiveEmpiricAtH !== null &&
     summary.firstActiveEmpiricAtH <= SCORING_CONFIG.timelyEmpiricMaxH &&
@@ -97,13 +115,14 @@ export function buildDebrief(summary: CaseSummary): DebriefResult {
   ) {
     items.push({
       id: 'empiric',
-      label: 'Empiric Antimicrobial Selection',
-      value: `Active IV at ${summary.firstActiveEmpiricAtH.toFixed(1)}h (carbapenem-sparing)`,
+      pillar: 'infection',
+      label: 'Fast, Smart First Antibiotic',
+      value: `Started at Hour ${summary.firstActiveEmpiricAtH.toFixed(1)}`,
       status: 'ok',
       points: 10,
       maxPoints: 10,
       teachingPoint:
-        'Prompt carbapenem-sparing Gram-negative therapy controls septic shock rapidly while reserving carbapenems for ESBL/MDR risk.',
+        'You started strong IV coverage right away to stop sepsis while saving ultra-broad reserve drugs for emergencies.',
     });
   } else if (
     summary.firstActiveEmpiricAtH !== null &&
@@ -112,141 +131,115 @@ export function buildDebrief(summary: CaseSummary): DebriefResult {
   ) {
     items.push({
       id: 'empiric',
-      label: 'Empiric Antimicrobial Selection',
+      pillar: 'infection',
+      label: 'Fast, Smart First Antibiotic',
       value: summary.usedCarbapenemEmpiric
-        ? `Carbapenem empiric at ${summary.firstActiveEmpiricAtH.toFixed(1)}h`
-        : `Delayed active IV (${summary.firstActiveEmpiricAtH.toFixed(1)}h)`,
+        ? `Used reserve drug at Hour ${summary.firstActiveEmpiricAtH.toFixed(1)}`
+        : `Started late (Hour ${summary.firstActiveEmpiricAtH.toFixed(1)})`,
       status: 'warn',
       points: 6,
       maxPoints: 10,
       teachingPoint: summary.usedCarbapenemEmpiric
-        ? 'Reserve carbapenems increase ecological disruption when an antipseudomonal β-lactam already provides reliable coverage.'
-        : 'In septic hypotension, delaying active Gram-negative coverage beyond the first few hours worsens organ hypoperfusion.',
+        ? 'Ultra-broad reserve drugs like Meropenem disrupt gut flora heavily when a standard broad IV antibiotic already works.'
+        : 'Starting an active antibiotic sooner helps bring fever and blood pressure under control faster.',
     });
   } else {
     items.push({
       id: 'empiric',
-      label: 'Empiric Antimicrobial Selection',
+      pillar: 'infection',
+      label: 'Fast, Smart First Antibiotic',
       value: summary.usedInactiveVancomycin
-        ? 'Inactive Gram-positive agent ordered'
-        : 'Missing / severely delayed active therapy',
+        ? 'Used wrong drug class (Vancomycin)'
+        : 'Missing or very late active antibiotic',
       status: 'bad',
       points: 0,
       maxPoints: 10,
       teachingPoint:
-        'Vancomycin has zero activity against Gram-negative E. coli and adds nephrotoxicity. Empiric sepsis therapy must match the suspected source.',
+        'Vancomycin cannot kill E. coli and adds unnecessary stress to the kidneys. Early treatment must match the likely bacteria.',
     });
   }
 
-  // 3. Diagnostic review (Gram stain + AST) (8 pts)
+  // 3. Followed up on lab reports (8 pts)
   if (summary.gramStainReviewed && summary.astReviewed) {
     items.push({
       id: 'diagnostics',
-      label: 'Microbiology Diagnostic Follow-Up',
-      value: 'Gram stain + AST reviewed',
+      pillar: 'infection',
+      label: 'Followed Up on Lab Results',
+      value: 'Checked 12h clue + 34h sensitivity report',
       status: 'ok',
       points: 8,
       maxPoints: 8,
       teachingPoint:
-        'Actively tracking Gram stains and quantitative MICs closes the loop between microbiology and bedside stewardship.',
+        'Reviewing lab results as soon as they arrive lets you confirm your antibiotic works and switch to a gentler targeted drug.',
     });
   } else if (summary.gramStainReviewed || summary.astReviewed) {
     items.push({
       id: 'diagnostics',
-      label: 'Microbiology Diagnostic Follow-Up',
-      value: summary.astReviewed ? 'AST only' : 'Gram stain only',
+      pillar: 'infection',
+      label: 'Followed Up on Lab Results',
+      value: summary.astReviewed ? 'Checked final report only' : 'Checked 12h clue only',
       status: 'warn',
       points: 4,
       maxPoints: 8,
       teachingPoint:
-        'Review both preliminary Gram stains (12h) and full AST/MIC reports (34h) to catch mismatches early and narrow coverage.',
+        'Checking both the early 12-hour clue and the full 34-hour sensitivity report helps catch mismatches early and narrow treatment.',
     });
   } else {
     items.push({
       id: 'diagnostics',
-      label: 'Microbiology Diagnostic Follow-Up',
-      value: 'Lab reports unreviewed',
+      pillar: 'infection',
+      label: 'Followed Up on Lab Results',
+      value: 'Lab results not checked',
       status: 'bad',
       points: 0,
       maxPoints: 8,
       teachingPoint:
-        'Unreviewed microbiology data leads to prolonged broad-spectrum exposure and preventable antimicrobial resistance.',
+        'Ignoring lab reports keeps patients on overly broad antibiotics longer than needed.',
     });
   }
 
-  // 4. Targeted de-escalation (14 pts)
-  if (summary.deescalatedAtH !== null && summary.deescalatedAtH <= SCORING_CONFIG.deescalationTargetH) {
-    items.push({
-      id: 'deescalation',
-      label: 'Targeted De-escalation',
-      value: `Narrowed to Ceftriaxone at ${summary.deescalatedAtH.toFixed(1)}h`,
-      status: 'ok',
-      points: 14,
-      maxPoints: 14,
-      teachingPoint:
-        'De-escalating promptly after ESBL-negative AST protects commensal flora and reduces selective pressure for MDR organisms.',
-    });
-  } else if (summary.deescalatedAtH !== null) {
-    items.push({
-      id: 'deescalation',
-      label: 'Targeted De-escalation',
-      value: `Late de-escalation (${summary.deescalatedAtH.toFixed(1)}h)`,
-      status: 'warn',
-      points: 8,
-      maxPoints: 14,
-      teachingPoint:
-        'De-escalation succeeded, though narrowing closer to the 36–48h AST turnaround minimizes broad-spectrum antibiotic days.',
-    });
-  } else {
-    items.push({
-      id: 'deescalation',
-      label: 'Targeted De-escalation',
-      value: 'Never de-escalated',
-      status: 'bad',
-      points: 0,
-      maxPoints: 14,
-      teachingPoint:
-        'Continuing broad-spectrum or reserve agents despite a pan-susceptible isolate drives C. difficile risk and resistance.',
-    });
-  }
-
-  // 5. Final bacterial burden eradication (14 pts)
+  // 4. Final bacteria cleared (14 pts)
   if (summary.finalTotalCfu <= BACTERIA_CONFIG.clinicalClearanceCfu) {
     items.push({
       id: 'burden',
-      label: 'Final Bacterial Burden',
-      value: summary.finalTotalCfu < 1 ? 'Eradicated (<1 CFU/mL)' : `${summary.finalTotalCfu.toFixed(0)} CFU/mL`,
+      pillar: 'infection',
+      label: 'Cleared the Infection',
+      value: summary.finalTotalCfu < 1 ? 'Fully cleared (0 remaining)' : `Cleared (${summary.finalTotalCfu.toFixed(0)} CFU/mL)`,
       status: 'ok',
       points: 14,
       maxPoints: 14,
       teachingPoint:
-        'Sustained supra-MPC drug exposure cleared both active susceptible cells and resuscitating persisters below clinical relapse levels.',
+        'Strong, steady antibiotic levels cleared both active bacteria and slower-clearing hiding bacteria.',
     });
   } else if (summary.finalTotalCfu <= 1e4) {
     items.push({
       id: 'burden',
-      label: 'Final Bacterial Burden',
-      value: `${summary.finalTotalCfu.toExponential(1)} CFU/mL`,
+      pillar: 'infection',
+      label: 'Cleared the Infection',
+      value: `Mostly cleared (${summary.finalTotalCfu.toExponential(1)})`,
       status: 'warn',
       points: 7,
       maxPoints: 14,
       teachingPoint:
-        'Bacterial load declined substantially, but residual persisters/active cells remain and require adequate completion duration.',
+        'Bacteria dropped sharply, though a small pool of hiding bacteria still needs a complete treatment course.',
     });
   } else {
     items.push({
       id: 'burden',
-      label: 'Final Bacterial Burden',
-      value: `${summary.finalTotalCfu.toExponential(1)} CFU/mL (Uncontrolled)`,
+      pillar: 'infection',
+      label: 'Cleared the Infection',
+      value: `Infection still active (${summary.finalTotalCfu.toExponential(1)})`,
       status: 'bad',
       points: 0,
       maxPoints: 14,
       teachingPoint:
-        'Uncontrolled bacteremia drives ongoing septic shock and multi-organ dysfunction.',
+        'High remaining bacteria keep the patient at serious risk of septic shock.',
     });
   }
 
-  // 6. Resistant mutant suppression (12 pts)
+  // ================= PILLAR 2: PREVENTING SUPERBUGS (20 pts) =================
+
+  // 5. Stopped superbugs from growing (12 pts)
   const resPct = Math.round(summary.finalResistantFraction * 100);
   if (
     summary.finalResistantFraction <= SCORING_CONFIG.maxResistantFractionOk &&
@@ -254,76 +247,123 @@ export function buildDebrief(summary: CaseSummary): DebriefResult {
   ) {
     items.push({
       id: 'resistance',
-      label: 'Resistant Mutant Suppression',
-      value: `${resPct}% R-fraction (Peak ${summary.peakResistantCfu.toFixed(0)} CFU/mL)`,
+      pillar: 'superbugs',
+      label: 'Stopped Superbugs from Growing',
+      value: `${resPct}% superbugs (Contained)`,
       status: 'ok',
       points: 12,
       maxPoints: 12,
       teachingPoint:
-        'Keeping plasma concentrations above MPC prevented amplification of resistant subpopulations.',
+        'Keeping drug levels above the safe target prevented resistant mutants from multiplying.',
     });
   } else if (summary.finalResistantFraction <= SCORING_CONFIG.maxResistantFractionWarn) {
     items.push({
       id: 'resistance',
-      label: 'Resistant Mutant Suppression',
-      value: `${resPct}% R-fraction (Peak ${summary.peakResistantCfu.toExponential(1)})`,
+      pillar: 'superbugs',
+      label: 'Stopped Superbugs from Growing',
+      value: `${resPct}% superbugs (Some growth)`,
       status: 'warn',
       points: 6,
       maxPoints: 12,
       teachingPoint:
-        'Transient sub-MPC troughs allowed measurable mutant expansion before recovery.',
+        'Brief dips into weaker drug levels let resistant mutants grow before treatment recovered.',
     });
   } else {
     items.push({
       id: 'resistance',
-      label: 'Resistant Mutant Suppression',
-      value: `${resPct}% R-fraction (Mutant takeover)`,
+      pillar: 'superbugs',
+      label: 'Stopped Superbugs from Growing',
+      value: `${resPct}% superbugs (Takeover)`,
       status: 'bad',
       points: 0,
       maxPoints: 12,
       teachingPoint:
-        'Sub-MPC concentrations selectively killed susceptible competitors while letting resistant mutants dominate the compartment.',
+        'Weak drug levels wiped out normal bacteria while letting tougher resistant mutants take over the infection.',
     });
   }
 
-  // 7. Mutant Selection Window (MSW) exposure (8 pts)
+  // 6. Avoided the Superbug Danger Zone (8 pts)
   const mswPct = Math.round(summary.mswExposureFraction * 100);
   if (summary.mswExposureFraction <= SCORING_CONFIG.lowMswFractionOk) {
     items.push({
       id: 'msw',
-      label: 'Time Inside Mutant Selection Window',
-      value: `${mswPct}% of treated hours`,
+      pillar: 'superbugs',
+      label: 'Avoided the Superbug Danger Zone',
+      value: `${mswPct}% of treatment time`,
       status: 'ok',
       points: 8,
       maxPoints: 8,
       teachingPoint:
-        'Minimizing time between MIC and MPC closes the evolutionary window where single-step resistant mutants outcompete wild-type cells.',
+        'Your dosing stayed out of the amber Danger Zone (Mutant Selection Window) where resistance develops fastest.',
     });
   } else if (summary.mswExposureFraction <= SCORING_CONFIG.lowMswFractionWarn) {
     items.push({
       id: 'msw',
-      label: 'Time Inside Mutant Selection Window',
-      value: `${mswPct}% of treated hours`,
+      pillar: 'superbugs',
+      label: 'Avoided the Superbug Danger Zone',
+      value: `${mswPct}% of treatment time`,
       status: 'warn',
       points: 4,
       maxPoints: 8,
       teachingPoint:
-        'Moderate trough dips into the MIC–MPC band elevate resistance risk; tighter dosing intervals reduce MSW time.',
+        'Drug levels dipped into the amber Danger Zone between doses; closer dosing intervals keep levels safely above target.',
     });
   } else {
     items.push({
       id: 'msw',
-      label: 'Time Inside Mutant Selection Window',
-      value: `${mswPct}% of treated hours (High risk)`,
+      pillar: 'superbugs',
+      label: 'Avoided the Superbug Danger Zone',
+      value: `${mswPct}% of treatment time (High risk)`,
       status: 'bad',
       points: 0,
       maxPoints: 8,
       teachingPoint:
-        'Parking plasma concentrations inside the MSW acts as an evolutionary amplifier for resistant mutants.',
+        'Spending long hours inside the amber Danger Zone strongly accelerates superbug creation.',
     });
   }
 
-  // 8. Renal PK/PD audit & kidney safety (8 pts)
+  // ================= PILLAR 3: PROTECTING KIDNEYS & GUT (38 pts) =================
+
+  // 7. Switched to a targeted antibiotic (14 pts)
+  if (summary.deescalatedAtH !== null && summary.deescalatedAtH <= SCORING_CONFIG.deescalationTargetH) {
+    items.push({
+      id: 'deescalation',
+      pillar: 'health',
+      label: 'Switched to a Targeted Antibiotic',
+      value: `Narrowed to Ceftriaxone at Hour ${summary.deescalatedAtH.toFixed(1)}`,
+      status: 'ok',
+      points: 14,
+      maxPoints: 14,
+      teachingPoint:
+        'Once labs confirmed E. coli was easy to treat, switching to a narrower antibiotic spared healthy gut bacteria.',
+    });
+  } else if (summary.deescalatedAtH !== null) {
+    items.push({
+      id: 'deescalation',
+      pillar: 'health',
+      label: 'Switched to a Targeted Antibiotic',
+      value: `Narrowed late (Hour ${summary.deescalatedAtH.toFixed(1)})`,
+      status: 'warn',
+      points: 8,
+      maxPoints: 14,
+      teachingPoint:
+        'You narrowed therapy, though switching right after the 34-hour lab report limits unnecessary broad-spectrum exposure.',
+    });
+  } else {
+    items.push({
+      id: 'deescalation',
+      pillar: 'health',
+      label: 'Switched to a Targeted Antibiotic',
+      value: 'Never narrowed antibiotic',
+      status: 'bad',
+      points: 0,
+      maxPoints: 14,
+      teachingPoint:
+        'Staying on a broad "sledgehammer" antibiotic after lab results return harms gut flora and promotes C. diff infection.',
+    });
+  }
+
+  // 8. Kidney safety check & recovery (8 pts)
   if (
     summary.renalAuditCompleted &&
     summary.renalDosingVerified &&
@@ -331,143 +371,155 @@ export function buildDebrief(summary: CaseSummary): DebriefResult {
   ) {
     items.push({
       id: 'renal',
-      label: 'Renal PK/PD Audit & Kidney Recovery',
-      value: `Audited · Final CrCl ${Math.round(summary.finalCrCl)} mL/min`,
+      pillar: 'health',
+      label: 'Kidney Safety Check & Recovery',
+      value: `Checked · Kidneys recovered (${Math.round(summary.finalCrCl)} mL/min)`,
       status: 'ok',
       points: 8,
       maxPoints: 8,
       teachingPoint:
-        'Auditing PK/PD during sepsis-associated AKI and using renally safe dosing preserved kidney recovery without toxicity.',
+        'Checking doses during the Day 3 kidney dip kept drug levels safe and allowed kidney function to bounce back.',
     });
   } else if (summary.finalCrCl >= SCORING_CONFIG.crClRecoveryWarn) {
     items.push({
       id: 'renal',
-      label: 'Renal PK/PD Audit & Kidney Recovery',
-      value: `${summary.renalAuditCompleted ? 'Audited' : 'No audit'} · Final CrCl ${Math.round(summary.finalCrCl)} mL/min`,
+      pillar: 'health',
+      label: 'Kidney Safety Check & Recovery',
+      value: `${summary.renalAuditCompleted ? 'Checked' : 'Not checked'} · Kidneys ${Math.round(summary.finalCrCl)} mL/min`,
       status: 'warn',
       points: 4,
       maxPoints: 8,
       teachingPoint:
-        'Always verify trough exposure and renal adjustment when CrCl drops below 50 mL/min.',
+        'Always double-check drug doses whenever kidney filtration drops below 50 mL/min.',
     });
   } else {
     items.push({
       id: 'renal',
-      label: 'Renal PK/PD Audit & Kidney Recovery',
-      value: `Severe AKI · Final CrCl ${Math.round(summary.finalCrCl)} mL/min`,
+      pillar: 'health',
+      label: 'Kidney Safety Check & Recovery',
+      value: `Severe kidney stress (${Math.round(summary.finalCrCl)} mL/min)`,
       status: 'bad',
       points: 0,
       maxPoints: 8,
       teachingPoint:
-        'Nephrotoxic accumulation or uncontrolled septic shock severely impaired renal function.',
+        'Kidney-harsh drugs or uncontrolled sepsis significantly reduced kidney filtration.',
     });
   }
 
-  // 9. Drug toxicity margin (4 pts)
+  // 9. Stayed below safety limit (4 pts)
   if (summary.toxicityHours <= SCORING_CONFIG.toxicityHoursOk) {
     items.push({
       id: 'toxicity',
-      label: 'Drug Toxicity Margin',
-      value: `${summary.toxicityHours.toFixed(1)}h above ceiling`,
+      pillar: 'health',
+      label: 'Stayed Below Drug Safety Limit',
+      value: 'Safe levels throughout',
       status: 'ok',
       points: 4,
       maxPoints: 4,
       teachingPoint:
-        'Dosing remained cleanly below the drug toxicity ceiling across changing renal clearance.',
+        'Blood drug peaks stayed safely below the red toxicity line across the entire hospital stay.',
     });
   } else if (summary.toxicityHours <= SCORING_CONFIG.toxicityHoursWarn) {
     items.push({
       id: 'toxicity',
-      label: 'Drug Toxicity Margin',
-      value: `${summary.toxicityHours.toFixed(1)}h above ceiling`,
+      pillar: 'health',
+      label: 'Stayed Below Drug Safety Limit',
+      value: `${summary.toxicityHours.toFixed(1)}h above safety limit`,
       status: 'warn',
       points: 2,
       maxPoints: 4,
       teachingPoint:
-        'Brief supra-therapeutic peaks occurred; review renal dose adjustments sooner.',
+        'Drug levels briefly rose above the safety limit; adjust doses earlier when kidney function dips.',
     });
   } else {
     items.push({
       id: 'toxicity',
-      label: 'Drug Toxicity Margin',
-      value: `${summary.toxicityHours.toFixed(1)}h toxic exposure`,
+      pillar: 'health',
+      label: 'Stayed Below Drug Safety Limit',
+      value: `${summary.toxicityHours.toFixed(1)}h in toxic range`,
       status: 'bad',
       points: 0,
       maxPoints: 4,
       teachingPoint:
-        'Prolonged supra-therapeutic concentrations elevate neurotoxicity and nephrotoxicity risk.',
+        'Prolonged high blood levels raise the risk of nerve and kidney side effects.',
     });
   }
 
-  // 10. Microbiome preservation / C. diff risk (6 pts)
+  // 10. Protected healthy gut bacteria (6 pts)
   if (summary.finalMicrobiome >= SCORING_CONFIG.microbiomeOk) {
     items.push({
       id: 'microbiome',
-      label: 'Gut Microbiome Preservation',
-      value: `${Math.round(summary.finalMicrobiome)}% diversity (Low C. diff risk)`,
+      pillar: 'health',
+      label: 'Protected Healthy Gut Bacteria',
+      value: `${Math.round(summary.finalMicrobiome)}% healthy flora (Low C. diff risk)`,
       status: 'ok',
       points: 6,
       maxPoints: 6,
       teachingPoint:
-        'Timely narrowing spared anaerobic commensals, keeping Clostridioides difficile risk low.',
+        'Switching to a targeted drug spared helpful gut bacteria, keeping C. diff risk low.',
     });
   } else if (summary.finalMicrobiome >= SCORING_CONFIG.microbiomeWarn) {
     items.push({
       id: 'microbiome',
-      label: 'Gut Microbiome Preservation',
-      value: `${Math.round(summary.finalMicrobiome)}% diversity (Moderate risk)`,
+      pillar: 'health',
+      label: 'Protected Healthy Gut Bacteria',
+      value: `${Math.round(summary.finalMicrobiome)}% healthy flora (Moderate risk)`,
       status: 'warn',
       points: 3,
       maxPoints: 6,
       teachingPoint:
-        'Extended broad-spectrum therapy eroded commensal diversity; earlier de-escalation limits collateral damage.',
+        'Broad antibiotics reduced healthy gut bacteria; narrowing sooner helps protect the microbiome.',
     });
   } else {
     items.push({
       id: 'microbiome',
-      label: 'Gut Microbiome Preservation',
-      value: `${Math.round(summary.finalMicrobiome)}% diversity (High C. diff risk)`,
+      pillar: 'health',
+      label: 'Protected Healthy Gut Bacteria',
+      value: `${Math.round(summary.finalMicrobiome)}% healthy flora (High C. diff risk)`,
       status: 'bad',
       points: 0,
       maxPoints: 6,
       teachingPoint:
-        'Severe ecological disruption from prolonged broad-spectrum/carbapenem use strongly predisposes to C. difficile colitis.',
+        'Heavy loss of good gut bacteria leaves room for dangerous C. diff overgrowth.',
     });
   }
 
-  // 11. Oral step-down & discharge plan (6 pts)
+  // 11. Oral pill step-down & end date (6 pts)
   if (summary.switchedToPo && summary.dischargePlanLocked) {
     items.push({
       id: 'po_switch',
-      label: 'IV-to-PO Step-Down & Duration Lock',
-      value: 'PO step-down + 7-day plan locked',
+      pillar: 'health',
+      label: 'Oral Pill Step-Down & Finish Plan',
+      value: 'Oral pill active + 7-day stop date locked',
       status: 'ok',
       points: 6,
       maxPoints: 6,
       teachingPoint:
-        'Converting stabilized patients to bioavailable oral therapy with an explicit stop date shortens ICU stays and prevents indefinite antibiotics.',
+        'Moving stabilized patients to an oral pill with a clear end date avoids extra IV days and prevents open-ended antibiotic use.',
     });
   } else if (summary.switchedToPo) {
     items.push({
       id: 'po_switch',
-      label: 'IV-to-PO Step-Down & Duration Lock',
-      value: 'PO active (duration unlocked)',
+      pillar: 'health',
+      label: 'Oral Pill Step-Down & Finish Plan',
+      value: 'Oral pill active (no stop date set)',
       status: 'warn',
       points: 3,
       maxPoints: 6,
       teachingPoint:
-        'Always document an explicit treatment duration (e.g., 7 days for uncomplicated Gram-negative bacteremia) to prevent therapy drift.',
+        'Always lock in a clear finish date (like 7 days) so antibiotics are not continued indefinitely.',
     });
   } else {
     items.push({
       id: 'po_switch',
-      label: 'IV-to-PO Step-Down & Duration Lock',
-      value: 'Not transitioned to PO',
+      pillar: 'health',
+      label: 'Oral Pill Step-Down & Finish Plan',
+      value: 'Stayed on IV / not finished',
       status: 'bad',
       points: 0,
       maxPoints: 6,
       teachingPoint:
-        'Once afebrile and hemodynamically stable with a susceptible oral option, IV-to-PO conversion avoids unnecessary line days.',
+        'Once fever and blood pressure stabilize, switching to an effective oral pill helps the patient go home safely.',
     });
   }
 
@@ -480,20 +532,48 @@ export function buildDebrief(summary: CaseSummary): DebriefResult {
   let headline: string;
   if (summary.simTimeH < 12 && summary.stagesCompleted < 2) {
     grade = 'Incomplete';
-    headline = 'Case ended early before clinical stabilization and stewardship review.';
+    headline = 'Case ended early before the infection was controlled and reviewed.';
   } else if (score >= 85) {
     grade = 'Excellent';
-    headline = 'Textbook antimicrobial stewardship: rapid sepsis control, clean de-escalation, and zero mutant takeover.';
+    headline = 'Great job! You cleared the infection quickly, prevented superbugs, and protected kidney & gut health.';
   } else if (score >= 70) {
     grade = 'Good';
-    headline = 'Effective infection control with minor stewardship or PK/PD optimization opportunities.';
+    headline = 'The infection improved well, with a few ways to protect kidneys, gut flora, or resistance risk even better.';
   } else if (score >= 55) {
     grade = 'Acceptable';
-    headline = 'Patient stabilized, but prolonged broad-spectrum or MSW exposure left avoidable risk.';
+    headline = 'The patient stabilized, but overly broad or low drug levels left avoidable risks.';
   } else {
     grade = 'Needs work';
-    headline = 'Suboptimal stewardship led to resistance amplification, collateral toxicity, or persistent septic risk.';
+    headline = 'The treatment plan allowed superbugs to grow, stressed the body, or left the infection uncontrolled.';
   }
 
-  return { score, grade, headline, items };
+  const pillarMeta: Array<{ pillar: DebriefPillar; title: string; subtitle: string }> = [
+    {
+      pillar: 'infection',
+      title: '1. Clearing the Infection',
+      subtitle: 'Blood sampling, fast first treatment, lab follow-up, and bacterial clearance',
+    },
+    {
+      pillar: 'superbugs',
+      title: '2. Preventing Superbugs',
+      subtitle: 'Keeping drug levels out of the amber Danger Zone so resistant mutants cannot multiply',
+    },
+    {
+      pillar: 'health',
+      title: '3. Protecting Kidneys & Gut',
+      subtitle: 'Narrowing to a targeted drug, kidney safety checks, gut flora protection, and oral step-down',
+    },
+  ];
+
+  const pillars: PillarBreakdown[] = pillarMeta.map((meta) => {
+    const groupItems = items.filter((i) => i.pillar === meta.pillar);
+    return {
+      ...meta,
+      points: groupItems.reduce((s, i) => s + i.points, 0),
+      maxPoints: groupItems.reduce((s, i) => s + i.maxPoints, 0),
+      items: groupItems,
+    };
+  });
+
+  return { score, grade, headline, items, pillars };
 }

@@ -37,6 +37,9 @@ describe('End-to-End Autopilot Demo, Bad-Case Verification & Debrief Scoring', (
     expect(state.physiology.microbiomeIndex).toBeGreaterThanOrEqual(65);
     expect(debrief.grade).toBe('Excellent');
     expect(debrief.score).toBeGreaterThanOrEqual(90);
+    expect(debrief.pillars).toHaveLength(3);
+    expect(debrief.pillars.reduce((s, p) => s + p.maxPoints, 0)).toBe(100);
+    expect(debrief.pillars.reduce((s, p) => s + p.points, 0)).toBe(debrief.score);
   });
 
   it('produces resistant mutant amplification, clinical alarms, and a Needs work debrief on a deliberately bad case', () => {

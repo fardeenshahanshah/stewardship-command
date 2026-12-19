@@ -47,7 +47,7 @@ export class PkPdChartCanvas {
     const width = rect.width;
     const height = rect.height;
 
-    const pad = { top: 20, right: 86, bottom: 32, left: 54 };
+    const pad = { top: 20, right: 88, bottom: 32, left: 76 };
     const plotW = Math.max(40, width - pad.left - pad.right);
     const plotH = Math.max(40, height - pad.top - pad.bottom);
 

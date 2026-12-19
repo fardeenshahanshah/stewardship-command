@@ -282,35 +282,37 @@ button:disabled {
   background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--border-light);
-  padding: 12px 24px;
+  padding: 10px 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
 .top-group {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
 .brand-title {
   font-weight: 700;
-  font-size: 16px;
+  font-size: 15px;
   color: var(--ink-primary);
   letter-spacing: -0.01em;
+  white-space: nowrap;
 }
 
 .clock-pill {
   background: var(--bg-subtle);
   border: 1px solid var(--border-light);
   border-radius: var(--radius-sm);
-  padding: 6px 12px;
-  font-size: 13px;
+  padding: 5px 10px;
+  font-size: 12.5px;
   color: var(--ink-secondary);
+  white-space: nowrap;
 }
 
 .demo-pill {
@@ -318,10 +320,11 @@ button:disabled {
   border: 1px solid var(--green-border);
   color: var(--green-ink);
   border-radius: var(--radius-sm);
-  padding: 5px 11px;
-  font-size: 12px;
+  padding: 4px 9px;
+  font-size: 11.5px;
   font-weight: 600;
   letter-spacing: 0.04em;
+  white-space: nowrap;
 }
 
 .view-tabs {
@@ -330,18 +333,19 @@ button:disabled {
   border: 1px solid var(--border-light);
   border-radius: var(--radius-sm);
   padding: 3px;
-  gap: 4px;
+  gap: 3px;
 }
 
 .tab-btn {
   border: none;
   background: transparent;
-  padding: 6px 14px;
-  font-size: 13.5px;
+  padding: 6px 11px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--ink-secondary);
   border-radius: 6px;
   outline: none;
+  white-space: nowrap;
 }
 
 .tab-btn:focus-visible {
@@ -356,9 +360,10 @@ button:disabled {
 }
 
 .top-btn {
-  padding: 7px 13px;
-  font-size: 13.5px;
+  padding: 6px 10px;
+  font-size: 13px;
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .top-btn.active {
@@ -1053,6 +1058,221 @@ button:disabled {
   line-height: 1.55;
 }
 
+/* ================= LAB READY FLOATING POP-UP ================= */
+.lab-popup {
+  position: fixed;
+  top: 74px;
+  right: 24px;
+  width: min(400px, calc(100vw - 32px));
+  background: var(--bg-card);
+  border: 1px solid var(--accent-blue-border);
+  border-left: 5px solid var(--accent-blue);
+  border-radius: var(--radius-md);
+  padding: 16px 18px;
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.14);
+  z-index: 35;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  animation: popupSlideIn 220ms ease-out;
+}
+
+.lab-popup.ast-ready {
+  border-color: var(--green-border);
+  border-left-color: var(--green-fill);
+}
+
+@keyframes popupSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.lab-popup-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.lab-popup-kicker {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent-blue);
+  margin-bottom: 3px;
+}
+
+.lab-popup.ast-ready .lab-popup-kicker {
+  color: var(--green-ink);
+}
+
+.lab-popup-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.lab-popup-body {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--ink-secondary);
+  line-height: 1.55;
+}
+
+.lab-popup-actions {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+/* ================= 3-PILLAR SCORECARD GROUPS ================= */
+.score-pillars-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-bottom: 22px;
+}
+
+.score-pillar-chip {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+}
+
+.score-pillar-chip .k {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  margin-bottom: 4px;
+}
+
+.score-pillar-chip .v {
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.score-section {
+  margin-bottom: 22px;
+}
+
+.score-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.score-section-title {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.score-section-sub {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+/* ================= MODEL & REFERENCES PAGE ================= */
+.about-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.about-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  padding: 22px 24px;
+  box-shadow: var(--shadow-card);
+}
+
+.about-card h2 {
+  margin: 0 0 8px;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.about-card p {
+  margin: 0 0 12px;
+  font-size: 14px;
+  color: var(--ink-secondary);
+  line-height: 1.65;
+}
+
+.model-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.model-box {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  padding: 15px 16px;
+}
+
+.model-box h3 {
+  margin: 0 0 6px;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.model-box p {
+  margin: 0 0 8px;
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+
+.formula-pill {
+  display: block;
+  background: var(--bg-card);
+  border: 1px solid var(--border-light);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--accent-blue-hover);
+  overflow-x: auto;
+}
+
+.assumption-list,
+.ref-list {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: var(--ink-secondary);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.assumption-list strong,
+.ref-list strong {
+  color: var(--ink-primary);
+}
+
 /* ================= RESPONSIVE ================= */
 @media (max-width: 1120px) {
   .main-layout {
@@ -1061,14 +1281,16 @@ button:disabled {
   .guide-panel {
     position: static;
   }
-  .lab-grid {
+  .lab-grid,
+  .model-grid {
     grid-template-columns: 1fr;
   }
 }
 
 @media (max-width: 820px) {
   .pillars-grid,
-  .pillars-preview {
+  .pillars-preview,
+  .score-pillars-strip {
     grid-template-columns: 1fr;
   }
   .top-bar {

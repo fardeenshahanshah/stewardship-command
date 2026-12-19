@@ -37,9 +37,17 @@ import {
   type StageId,
 } from '../procedure/stages';
 
-export type ViewMode = 'icu' | 'micro';
+export type ViewMode = 'icu' | 'micro' | 'about';
 export type FeedbackTone = 'info' | 'ok' | 'warn' | 'danger';
 export type DrawerPanel = 'none' | 'order_abx' | 'labs' | 'pkpd_audit' | 'oral_switch';
+
+export interface LabAlertPopup {
+  readonly id: number;
+  readonly milestone: 'gram' | 'species' | 'ast';
+  readonly title: string;
+  readonly summary: string;
+  readonly atSimH: number;
+}
 
 export interface HistoryPoint {
   readonly tH: number;
@@ -103,6 +111,8 @@ export interface SimulationState {
   readonly population: PopulationState;
   readonly physiology: PhysiologyState;
   readonly lab: LabState;
+  readonly labAlert: LabAlertPopup | null;
+  readonly nextLabAlertId: number;
   readonly flags: StageFlags;
   readonly completedTimes: Readonly<Partial<Record<StageId, number>>>;
   readonly lastStageCompletedId: StageId | null;
@@ -128,6 +138,7 @@ export type SimAction =
   | { type: 'SET_HELP_OPEN'; open: boolean }
   | { type: 'CANCEL_DEMO' }
   | { type: 'SET_DEMO_NARRATION'; text: string | null }
+  | { type: 'DISMISS_LAB_ALERT' }
   | { type: 'DRAW_CULTURES' }
   | { type: 'ORDER_ANTIBIOTIC'; drugId: AntibioticId; doseMg: number; intervalH: number }
   | { type: 'STOP_ANTIBIOTIC' }
@@ -203,6 +214,8 @@ export function createInitialState(): SimulationState {
     population,
     physiology,
     lab: createInitialLabState(),
+    labAlert: null,
+    nextLabAlertId: 1,
     flags: createInitialStageFlags(),
     completedTimes: {},
     lastStageCompletedId: null,
@@ -529,7 +542,7 @@ export function applyAction(state: SimulationState, action: SimAction): Simulati
     case 'REVIEW_LABS': {
       const report = evaluateLabReport(state.lab, state.simTimeH);
       if (!report.culturesDrawn) {
-        return withFeedback(state, 'warn', 'Draw blood cultures (1) before reviewing microbiology reports.');
+        return withFeedback(state, 'warn', 'Draw a blood sample before reviewing microbiology reports.');
       }
 
       const newlyGram = report.gramStainReady && !state.flags.gramStainReviewed;
@@ -537,6 +550,7 @@ export function applyAction(state: SimulationState, action: SimAction): Simulati
 
       const next: SimulationState = {
         ...state,
+        labAlert: null,
         lab: {
           ...state.lab,
           gramStainReviewed: state.lab.gramStainReviewed || report.gramStainReady,
@@ -555,7 +569,7 @@ export function applyAction(state: SimulationState, action: SimAction): Simulati
           withFeedback(
             next,
             'ok',
-            'AST/MIC panel reviewed: Pan-susceptible E. coli confirmed. Safe to de-escalate to Ceftriaxone IV.',
+            'Sensitivity report reviewed: Pan-susceptible E. coli confirmed. Safe to switch to targeted IV Ceftriaxone.',
             true,
           ),
         );
@@ -566,16 +580,22 @@ export function applyAction(state: SimulationState, action: SimAction): Simulati
           withFeedback(
             next,
             'ok',
-            'Gram stain reviewed: Gram-negative rods in 2/2 blood culture bottles.',
+            '12h Gram stain reviewed: Gram-negative rods confirmed in blood cultures.',
             true,
           ),
         );
       }
       return syncStages(
         state,
-        withFeedback(next, 'info', 'Microbiology report inspected — awaiting next lab milestone.'),
+        withFeedback(next, 'info', 'Lab report checked — waiting for the next result.'),
       );
     }
+
+    case 'DISMISS_LAB_ALERT':
+      return {
+        ...state,
+        labAlert: null,
+      };
 
     case 'RUN_PKPD_AUDIT': {
       const audit = runPkPdAudit(state.regimen, state.pk.plasmaMgL, state.physiology.crCl);
@@ -606,7 +626,7 @@ export function applyAction(state: SimulationState, action: SimAction): Simulati
         withFeedback(
           next,
           tone,
-          `PK/PD Audit (${audit.drugName}): Peak ${audit.estimatedPeakMgL.toFixed(1)}, Trough ${audit.estimatedTroughMgL.toFixed(2)} mg/L — ${audit.recommendation}`,
+          `Kidney & Dose Check (${audit.drugName}): Peak ${audit.estimatedPeakMgL.toFixed(1)}, Lowest ${audit.estimatedTroughMgL.toFixed(2)} mg/L — ${audit.recommendation}`,
           afterRenalShift,
         ),
       );
@@ -617,7 +637,7 @@ export function applyAction(state: SimulationState, action: SimAction): Simulati
         return withFeedback(
           state,
           'warn',
-          'Transition to renally adjusted oral Ciprofloxacin before locking the discharge stewardship plan.',
+          'Switch to oral Ciprofloxacin before locking the 7-day finish plan.',
         );
       }
       const next: SimulationState = {
@@ -632,7 +652,7 @@ export function applyAction(state: SimulationState, action: SimAction): Simulati
         withFeedback(
           next,
           'ok',
-          '7-day targeted oral stewardship discharge plan locked. Case complete!',
+          '7-day targeted oral finish plan locked. Case complete!',
           true,
         ),
       );
@@ -641,6 +661,7 @@ export function applyAction(state: SimulationState, action: SimAction): Simulati
     case 'END_CASE':
       return {
         ...state,
+        labAlert: null,
         caseEnded: true,
         debriefOpen: true,
         paused: true,
@@ -671,6 +692,8 @@ export function stepSimulation(state: SimulationState, totalDtH: number): Simula
   let physiology = state.physiology;
   let metrics = state.metrics;
   let lastSampledH = state.lastSampledH;
+  let labAlert = state.labAlert;
+  let nextLabAlertId = state.nextLabAlertId;
   const history = [...state.history];
   const events = [...state.events];
 
@@ -717,30 +740,59 @@ export function stepSimulation(state: SimulationState, totalDtH: number): Simula
       wasAlarmActive: physiology.alarmActive,
     };
 
-    // Log milestone notifications once when crossing threshold times
+    // Trigger lab-ready pop-ups and event log entries when microbiology milestones cross
     if (state.lab.culturesDrawnAtH !== null) {
       const gramTime = state.lab.culturesDrawnAtH + LAB_TIMELINE_H.gramStainDelayH;
+      const speciesTime = state.lab.culturesDrawnAtH + LAB_TIMELINE_H.speciesIdDelayH;
       const astTime = state.lab.culturesDrawnAtH + LAB_TIMELINE_H.astPanelDelayH;
       if (prevTimeH < gramTime && simTimeH >= gramTime) {
         events.push({
           atSimH: simTimeH,
           tone: 'info',
-          text: 'Lab Alert: Preliminary Gram stain resulted (Gram-negative rods).',
+          text: 'Lab Ready: Preliminary Gram stain shows Gram-negative rods.',
         });
+        labAlert = {
+          id: nextLabAlertId++,
+          milestone: 'gram',
+          title: 'Lab Result Ready: 12h Gram Stain',
+          summary: 'Positive blood culture (2/2 bottles): Gram-negative rods identified. Confirm you are using an active Gram-negative antibiotic.',
+          atSimH: simTimeH,
+        };
+      }
+      if (prevTimeH < speciesTime && simTimeH >= speciesTime) {
+        events.push({
+          atSimH: simTimeH,
+          tone: 'info',
+          text: 'Lab Ready: Rapid species ID confirmed Escherichia coli (ESBL-negative).',
+        });
+        labAlert = {
+          id: nextLabAlertId++,
+          milestone: 'species',
+          title: 'Lab Result Ready: Bacteria Identified',
+          summary: 'Rapid MALDI-TOF ID confirmed Escherichia coli (ESBL-negative). Full antibiotic sensitivity report arrives in ~12 hours.',
+          atSimH: simTimeH,
+        };
       }
       if (prevTimeH < astTime && simTimeH >= astTime) {
         events.push({
           atSimH: simTimeH,
           tone: 'ok',
-          text: 'Lab Alert: Quantitative AST / MIC panel resulted for E. coli.',
+          text: 'Lab Ready: Full Antibiotic Sensitivity Report (AST/MIC) ready.',
         });
+        labAlert = {
+          id: nextLabAlertId++,
+          milestone: 'ast',
+          title: 'Lab Result Ready: Sensitivity Report (AST/MIC)',
+          summary: 'E. coli is susceptible to targeted IV Ceftriaxone and oral Ciprofloxacin. Review the lab report and narrow your antibiotic to protect gut flora!',
+          atSimH: simTimeH,
+        };
       }
     }
     if (prevTimeH < LAB_TIMELINE_H.renalShiftStartH && simTimeH >= LAB_TIMELINE_H.renalShiftStartH) {
       events.push({
         atSimH: simTimeH,
         tone: 'warn',
-        text: 'Clinical Alert: Sepsis-associated AKI — CrCl declining. Run PK/PD & Renal Audit (4).',
+        text: 'Kidney Alert: Sepsis-related kidney dip detected — run a Kidney & Dose Safety Check.',
       });
     }
 
@@ -765,6 +817,8 @@ export function stepSimulation(state: SimulationState, totalDtH: number): Simula
     pk,
     population,
     physiology,
+    labAlert,
+    nextLabAlertId,
     metrics,
     history,
     events: events.slice(-28),

@@ -93,4 +93,30 @@ describe('6-Stage Clinical Workflow & Tool Unlocking', () => {
     expect(state.lab.drawnBeforeAntibiotics).toBe(false);
     expect(getStageEvaluation(state).completedCount).toBe(2);
   });
+
+  it('triggers lab-ready pop-ups at 12h (Gram stain), 22h (Species ID), and 34h (AST) and clears them on dismiss or review', () => {
+    let state = applyAction(createInitialState(), { type: 'START_CASE', demoMode: false });
+    state = applyAction(state, { type: 'DRAW_CULTURES' });
+    expect(state.labAlert).toBeNull();
+
+    // Advance past 12h Gram stain
+    state = stepSimulation(state, 13);
+    expect(state.labAlert?.milestone).toBe('gram');
+
+    // Dismiss pop-up
+    state = applyAction(state, { type: 'DISMISS_LAB_ALERT' });
+    expect(state.labAlert).toBeNull();
+
+    // Advance past 22h Species ID
+    state = stepSimulation(state, 10);
+    expect(state.labAlert?.milestone).toBe('species');
+
+    // Advance past 34h Sensitivity Report
+    state = stepSimulation(state, 12);
+    expect(state.labAlert?.milestone).toBe('ast');
+
+    // Reviewing labs clears the pop-up automatically
+    state = applyAction(state, { type: 'REVIEW_LABS' });
+    expect(state.labAlert).toBeNull();
+  });
 });
