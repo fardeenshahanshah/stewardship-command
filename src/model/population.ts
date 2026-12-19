@@ -40,6 +40,38 @@ export function toLog10Cfu(cfu: number): number {
 }
 
 /**
+ * Returns percentage of initial bacterial burden cleared (0 to 100%).
+ */
+export function getClearancePercent(pop: PopulationState): number {
+  const initialTotal =
+    BACTERIA_CONFIG.initialSusceptible +
+    BACTERIA_CONFIG.initialPersister +
+    BACTERIA_CONFIG.initialResistant;
+  const current = getTotalBurden(pop);
+  if (current <= BACTERIA_CONFIG.extinctionThresholdCfu) return 100;
+  const cleared = Math.max(0, 1 - current / initialTotal) * 100;
+  return Math.max(0, Math.min(99.9, cleared));
+}
+
+/**
+ * Estimates instantaneous net log10 clearance rate per day (positive = shrinking infection,
+ * negative = growing infection) from current ODE derivatives.
+ */
+export function getLogClearancePerDay(
+  pop: PopulationState,
+  concMgL: number,
+  drug: AntibioticConfig | null,
+): number {
+  const total = getTotalBurden(pop);
+  if (total <= BACTERIA_CONFIG.extinctionThresholdCfu) return 0;
+  const deriv = computePopulationDerivatives(pop, concMgL, drug);
+  const netDTotalPerH = deriv.dS + deriv.dP + deriv.dR;
+  // d/dt [log10(N)] = (dN/dt) / (N * ln(10)) -> negate so positive = clearance, scale *24 for /day
+  const logChangePerDay = (-netDTotalPerH / (total * Math.LN10)) * 24;
+  return Math.max(-12, Math.min(12, logChangePerDay));
+}
+
+/**
  * Pure ODE derivative calculation for (S, P, R) subpopulations at a given drug concentration.
  */
 export function computePopulationDerivatives(

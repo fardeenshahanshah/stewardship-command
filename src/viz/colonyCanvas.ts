@@ -14,9 +14,8 @@ interface MicrobeParticle {
 }
 
 /**
- * Animated synthetic dark-field microscopy compartment visualizer (Microbiology View).
- * Reflects live ODE counts of Susceptible (S), Dormant Persisters (P), Resistant Mutants (R),
- * and local plasma antibiotic density.
+ * Bright-field laboratory microscope visualizer (Lab & Microscope tab).
+ * Displays live ODE counts of Normal (S), Hiding Persisters (P), and Superbugs (R).
  */
 export class ColonyVisualizerCanvas {
   private readonly canvas: HTMLCanvasElement;
@@ -33,7 +32,6 @@ export class ColonyVisualizerCanvas {
     }
     this.ctx = ctx;
 
-    // Deterministic pseudo-random particle pool for smooth frame-to-frame motion
     let seed = 4219;
     const rand = (): number => {
       seed = (seed * 1664525 + 1013904223) % 4294967296;
@@ -89,37 +87,36 @@ export class ColonyVisualizerCanvas {
     const height = rect.height;
     const cx = width * 0.5;
     const cy = height * 0.5;
-    const fieldRadius = Math.min(width, height) * 0.43;
+    const fieldRadius = Math.min(width, height) * 0.4;
 
-    // Dark-field microscope chamber background
-    ctx.fillStyle = '#060c13';
+    // Clean bright-field clinical slide background
+    ctx.fillStyle = '#f8fafc';
     ctx.fillRect(0, 0, width, height);
 
-    const radial = ctx.createRadialGradient(cx, cy, fieldRadius * 0.08, cx, cy, fieldRadius * 1.05);
-    radial.addColorStop(0, '#0e1b29');
-    radial.addColorStop(0.75, '#08111b');
-    radial.addColorStop(1, '#04080d');
+    const radial = ctx.createRadialGradient(cx, cy, fieldRadius * 0.1, cx, cy, fieldRadius * 1.05);
+    radial.addColorStop(0, '#ffffff');
+    radial.addColorStop(0.8, '#f1f5f9');
+    radial.addColorStop(1, '#e2e8f0');
     ctx.fillStyle = radial;
     ctx.beginPath();
     ctx.arc(cx, cy, fieldRadius, 0, Math.PI * 2);
     ctx.fill();
 
-    // Microscope reticle rings & crosshairs
-    ctx.strokeStyle = 'rgba(139, 155, 180, 0.14)';
+    // Subtle glass rim and reticle rings
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, fieldRadius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(100, 116, 139, 0.16)';
     ctx.lineWidth = 1;
-    for (const frac of [0.35, 0.7, 1.0]) {
+    for (const frac of [0.35, 0.7]) {
       ctx.beginPath();
       ctx.arc(cx, cy, fieldRadius * frac, 0, Math.PI * 2);
       ctx.stroke();
     }
-    ctx.beginPath();
-    ctx.moveTo(cx - fieldRadius, cy);
-    ctx.lineTo(cx + fieldRadius, cy);
-    ctx.moveTo(cx, cy - fieldRadius);
-    ctx.lineTo(cx, cy + fieldRadius);
-    ctx.stroke();
 
-    // Clip to circular optical field
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, fieldRadius - 1, 0, Math.PI * 2);
@@ -128,13 +125,12 @@ export class ColonyVisualizerCanvas {
     const drug = state.regimen ? ANTIBIOTICS[state.regimen.drugId] : null;
     const zone = classifyMswZone(state.pk.plasmaMgL, drug);
 
-    // Subtle MSW warning tint inside optical field when concentration is in MIC-MPC danger band
     if (zone === 'msw') {
-      ctx.fillStyle = 'rgba(245, 158, 11, 0.06)';
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.1)';
       ctx.fillRect(cx - fieldRadius, cy - fieldRadius, fieldRadius * 2, fieldRadius * 2);
     }
 
-    // Antibiotic molecule diffusion specks proportional to C(t)/MPC
+    // Antibiotic molecule specks
     const drugNorm = drug
       ? Math.min(1, state.pk.plasmaMgL / Math.max(0.5, drug.mpcMgL * 2))
       : 0;
@@ -145,13 +141,12 @@ export class ColonyVisualizerCanvas {
       p.y = (p.y + p.vy * dt + 1) % 1;
       const px = cx - fieldRadius + p.x * fieldRadius * 2;
       const py = cy - fieldRadius + p.y * fieldRadius * 2;
-      ctx.fillStyle = zone === 'toxic' ? 'rgba(239, 68, 68, 0.45)' : 'rgba(56, 189, 248, 0.35)';
+      ctx.fillStyle = zone === 'toxic' ? 'rgba(220, 38, 38, 0.45)' : 'rgba(2, 132, 199, 0.35)';
       ctx.beginPath();
-      ctx.arc(px, py, 1.6, 0, Math.PI * 2);
+      ctx.arc(px, py, 2, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Allocate visual rods proportionally to log10 counts of S, P, R
     const countFromLog = (cfu: number, maxN: number): number => {
       if (cfu < 1) return 0;
       return Math.min(maxN, Math.max(1, Math.round((toLog10Cfu(cfu) / 8.5) * maxN)));
@@ -172,7 +167,6 @@ export class ColonyVisualizerCanvas {
       p.y += p.vy * dt * speedScale;
       p.angle += p.vAngle * dt * speedScale;
 
-      // Soft circular containment inside optical field
       const dx = p.x - 0.5;
       const dy = p.y - 0.5;
       const dist = Math.hypot(dx, dy);
@@ -191,7 +185,7 @@ export class ColonyVisualizerCanvas {
       if (haloColor) {
         ctx.fillStyle = haloColor;
         ctx.beginPath();
-        ctx.arc(0, 0, length * 0.85, 0, Math.PI * 2);
+        ctx.arc(0, 0, length * 0.9, 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -202,73 +196,62 @@ export class ColonyVisualizerCanvas {
       ctx.moveTo(-length * 0.5, 0);
       ctx.lineTo(length * 0.5, 0);
       ctx.stroke();
-
       ctx.restore();
     };
 
     let idx = 0;
-    // Susceptible (S) — vibrant emerald E. coli rods
     for (let i = 0; i < countS && idx < this.pool.length; i++, idx++) {
-      drawRod(this.pool[idx]!, '#22c55e', 9, 2.1, 1.0);
+      drawRod(this.pool[idx]!, '#16a34a', 9, 2.2, 1.0);
     }
-    // Persisters (P) — dormant compact amber cells with gentle pulse
     for (let i = 0; i < countP && idx < this.pool.length; i++, idx++) {
-      const pulse = 0.75 + 0.25 * Math.sin(this.animTime * 2.2 + this.pool[idx]!.phase);
-      drawRod(
-        this.pool[idx]!,
-        `rgba(245, 158, 11, ${pulse.toFixed(2)})`,
-        4.5,
-        2.4,
-        0.18,
-      );
+      const pulse = 0.72 + 0.28 * Math.sin(this.animTime * 2.2 + this.pool[idx]!.phase);
+      drawRod(this.pool[idx]!, `rgba(217, 119, 6, ${pulse.toFixed(2)})`, 4.8, 2.5, 0.18);
     }
-    // Resistant mutants (R) — bold crimson rods with replication halo inside MSW
     for (let i = 0; i < countR && idx < this.pool.length; i++, idx++) {
       drawRod(
         this.pool[idx]!,
-        '#ef4444',
+        '#dc2626',
         10.5,
-        2.4,
+        2.5,
         1.15,
-        zone === 'msw' ? 'rgba(239, 68, 68, 0.22)' : undefined,
+        zone === 'msw' ? 'rgba(220, 38, 38, 0.18)' : undefined,
       );
     }
 
-    ctx.restore(); // unclip optical field
+    ctx.restore();
 
-    // Corner microscopy telemetry overlay
     const total = getTotalBurden(state.population);
     const rPct = Math.round(getResistantFraction(state.population) * 100);
-    ctx.fillStyle = '#8b9bb4';
-    ctx.font = width < 380 ? '500 9px "IBM Plex Mono", monospace' : '500 10px "IBM Plex Mono", monospace';
+    ctx.fillStyle = '#475569';
+    ctx.font = '600 10.5px "IBM Plex Mono", monospace';
     ctx.textAlign = 'left';
-    ctx.fillText('1000× DARK-FIELD', 10, 17);
+    ctx.fillText('BRIGHT-FIELD SLIDE', 14, 20);
     ctx.fillText(
-      `TOTAL: ${total < 1 ? '0' : total.toExponential(2)} CFU/mL · R: ${rPct}%`,
-      10,
-      height - 11,
+      `Total: ${total < 1 ? '0' : total.toExponential(1)} CFU/mL  ·  Superbugs: ${rPct}%`,
+      14,
+      height - 14,
     );
 
     ctx.textAlign = 'right';
     ctx.fillStyle =
       zone === 'msw'
-        ? '#f59e0b'
+        ? '#b45309'
         : zone === 'above_mpc'
-          ? '#22c55e'
+          ? '#15803d'
           : zone === 'toxic'
-            ? '#ef4444'
-            : '#8b9bb4';
+            ? '#b91c1c'
+            : '#64748b';
     const zoneLabel =
       zone === 'msw'
-        ? 'MSW SELECTION'
+        ? 'SUPERBUG DANGER ZONE'
         : zone === 'above_mpc'
-          ? 'SUPRA-MPC'
+          ? 'SAFE KILLING ZONE'
           : zone === 'toxic'
-            ? 'TOXIC CEILING'
+            ? 'ABOVE SAFETY LIMIT'
             : zone === 'below_mic'
-              ? 'SUB-MIC'
-              : 'NO DRUG';
-    ctx.fillText(zoneLabel, width - 10, 17);
+              ? 'TOO LOW'
+              : 'NO ANTIBIOTIC';
+    ctx.fillText(zoneLabel, width - 14, 20);
 
     ctx.restore();
   }

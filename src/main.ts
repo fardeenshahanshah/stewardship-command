@@ -16,15 +16,14 @@ function bootstrap(): void {
 
   const handleUserAction = (action: SimAction): void => {
     const current = store.getState();
-    // Any manual clinical interaction while in demo mode hands control back to the learner
+    // Any manual clinical interaction while in demo mode hands control back cleanly
     if (
       current.demoMode &&
       action.type !== 'START_CASE' &&
       action.type !== 'RESET_CASE' &&
+      action.type !== 'SET_VIEW' &&
       action.type !== 'TOGGLE_VIEW' &&
-      action.type !== 'TOGGLE_MENTOR' &&
-      action.type !== 'TOGGLE_SOUND' &&
-      action.type !== 'SET_HELP_OPEN'
+      action.type !== 'TOGGLE_SOUND'
     ) {
       store.dispatch({ type: 'CANCEL_DEMO' });
     }
@@ -40,55 +39,29 @@ function bootstrap(): void {
     }
   });
 
-  // Initial sync
   ui.syncState(store.getState());
 
-  // Keyboard shortcuts
+  // Simple, unobtrusive keyboard shortcuts
   window.addEventListener('keydown', (e) => {
     const state = store.getState();
     if (!state.started) return;
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
 
-    const key = e.key.toLowerCase();
-    if (key === '1') {
-      ui.triggerTool('cultures');
-    } else if (key === '2') {
-      ui.triggerTool('order_abx');
-    } else if (key === '3') {
-      ui.triggerTool('labs');
-    } else if (key === '4') {
-      ui.triggerTool('pkpd_audit');
-    } else if (key === '5') {
-      ui.triggerTool('oral_switch');
-    } else if (key === '6') {
-      ui.triggerTool('speed');
-    } else if (key === '7' || e.key === 'Tab') {
+    if (e.key === 'Tab') {
       e.preventDefault();
-      ui.triggerTool('toggle_view');
-    } else if (e.key === ' ') {
-      e.preventDefault();
-      handleUserAction({ type: 'SET_PAUSED', paused: !state.paused });
-    } else if (e.key === 'Escape') {
-      if (state.helpOpen) {
-        handleUserAction({ type: 'SET_HELP_OPEN', open: false });
-      } else if (!state.debriefOpen) {
+      handleUserAction({ type: 'TOGGLE_VIEW' });
+    } else if (e.key === ' ' || e.key === 'Escape') {
+      if (!state.debriefOpen) {
+        e.preventDefault();
         handleUserAction({ type: 'SET_PAUSED', paused: !state.paused });
       }
-    } else if (key === 'm') {
-      handleUserAction({ type: 'TOGGLE_MENTOR' });
-    } else if (key === 'n') {
-      audio.unlock();
-      handleUserAction({ type: 'TOGGLE_SOUND' });
-    } else if (key === 'h') {
-      handleUserAction({ type: 'SET_HELP_OPEN', open: !state.helpOpen });
-    } else if (key === '[') {
+    } else if (e.key === '[') {
       handleUserAction({ type: 'SET_SPEED_INDEX', index: state.speedIndex - 1 });
-    } else if (key === ']') {
+    } else if (e.key === ']') {
       handleUserAction({ type: 'SET_SPEED_INDEX', index: state.speedIndex + 1 });
     }
   });
 
-  // Animation & simulation loop
   let lastTs = performance.now();
   let lastDemoActionTs = 0;
 
@@ -101,7 +74,6 @@ function bootstrap(): void {
       const hPerSec = SIMULATION_CONFIG.speedPresetsHPerSec[state.speedIndex] ?? 1.5;
       store.step(realDtSec * hPerSec);
 
-      // Scripted autopilot demo drives the exact same SimAction pipeline
       const updated = store.getState();
       if (updated.demoMode && !updated.caseEnded) {
         const instruction = getNextDemoInstruction(updated);
@@ -115,12 +87,7 @@ function bootstrap(): void {
       }
     }
 
-    const finalState = store.getState();
-    const rPeakFired = ui.renderFrame(finalState, realDtSec);
-    if (rPeakFired && finalState.started && !finalState.paused) {
-      audio.playQrsBeep(finalState.physiology.spo2, finalState.soundEnabled);
-    }
-
+    ui.renderFrame(store.getState(), realDtSec);
     requestAnimationFrame(tick);
   };
 

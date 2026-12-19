@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { ANTIBIOTICS, BACTERIA_CONFIG } from '../src/config/clinical';
 import {
   createInitialPopulation,
+  getClearancePercent,
+  getLogClearancePerDay,
   getResistantFraction,
   getTotalBurden,
   stepPopulationRk4,
@@ -67,5 +69,16 @@ describe('Synthetic Bacterial Population ODE (RK4)', () => {
       pop = stepPopulationRk4(pop, 25, vanc, 0.05);
     }
     expect(getTotalBurden(pop)).toBeGreaterThan(BACTERIA_CONFIG.initialSusceptible);
+  });
+
+  it('computes infection clearance percentage and instantaneous log clearance rate per day', () => {
+    const initial = createInitialPopulation();
+    expect(getClearancePercent(initial)).toBeCloseTo(0, 1);
+    expect(getClearancePercent({ susceptible: 0, persister: 0, resistant: 0 })).toBe(100);
+
+    // Without drugs, infection grows (negative clearance rate)
+    expect(getLogClearancePerDay(initial, 0, null)).toBeLessThan(0);
+    // With high Ceftriaxone exposure, infection clears rapidly (positive clearance rate)
+    expect(getLogClearancePerDay(initial, 30, ANTIBIOTICS.ceftriaxone)).toBeGreaterThan(2);
   });
 });

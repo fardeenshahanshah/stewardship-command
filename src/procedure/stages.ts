@@ -256,7 +256,7 @@ export function evaluateStages(input: StageEvaluationInput): StageEvaluationResu
   const progressPercent = Math.round((doneSubTasks / Math.max(1, totalSubTasks)) * 100);
 
   // Calm, situation-specific mentor hint
-  let mentorHint = 'All 6 stewardship stages complete. Open the Debrief to review your clinical score.';
+  let mentorHint = 'All 6 stewardship stages complete. Open the Scorecard to review your clinical score.';
   if (!allCompleted) {
     if (activeDrug && !activeDrug.activeAgainstPathogen) {
       mentorHint =

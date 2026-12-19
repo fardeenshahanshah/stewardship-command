@@ -1,6 +1,7 @@
 import {
   ANTIBIOTICS,
   ANTIBIOTIC_LIST,
+  LAB_TIMELINE_H,
   PATIENT_VIGNETTE,
   PHYSIOLOGY_CONFIG,
   SIMULATION_CONFIG,
@@ -14,8 +15,12 @@ import {
   estimateSteadyStatePeakTrough,
   runPkPdAudit,
 } from '../model/pkpd';
-import { getTotalBurden } from '../model/population';
-import { evaluateToolAvailability, type StageId, type ToolId } from '../procedure/stages';
+import {
+  getClearancePercent,
+  getLogClearancePerDay,
+  getResistantFraction,
+  getTotalBurden,
+} from '../model/population';
 import {
   getDebriefResult,
   getStageEvaluation,
@@ -23,9 +28,10 @@ import {
   type SimulationState,
 } from '../state/store';
 import { ColonyVisualizerCanvas } from '../viz/colonyCanvas';
-import { EcgMonitorCanvas } from '../viz/ecgCanvas';
 import { PkPdChartCanvas } from '../viz/pkpdChart';
 import { PopulationChartCanvas } from '../viz/populationChart';
+
+type ActionTabMode = 'auto' | 'drugs' | 'labs' | 'kidneys';
 
 function escapeHtml(raw: string): string {
   return raw
@@ -38,7 +44,22 @@ function escapeHtml(raw: string): string {
 function formatClock(simTimeH: number): string {
   const day = Math.floor(simTimeH / 24) + 1;
   const hourInDay = Math.floor(simTimeH % 24);
-  return `Day ${day} · ${String(hourInDay).padStart(2, '0')}:00 (${simTimeH.toFixed(1)}h)`;
+  return `Day ${day}  ·  ${String(hourInDay).padStart(2, '0')}:00`;
+}
+
+function plainDrugRole(id: AntibioticId): string {
+  switch (id) {
+    case 'pip_tazo':
+      return 'Broad IV · Good starter choice';
+    case 'meropenem':
+      return 'Ultra-broad IV · High gut impact';
+    case 'vancomycin':
+      return 'Wrong spectrum for E. coli · Hard on kidneys';
+    case 'ceftriaxone':
+      return 'Targeted IV · Gentle on kidneys & gut';
+    case 'ciprofloxacin':
+      return 'Oral pill · Step-down once stable';
+  }
 }
 
 export class ClinicalDashboardUI {
@@ -46,50 +67,46 @@ export class ClinicalDashboardUI {
   private readonly onUserAction: (action: SimAction) => void;
   private readonly onUnlockAudio: () => void;
 
-  private ecgViz!: EcgMonitorCanvas;
   private pkpdViz!: PkPdChartCanvas;
   private popViz!: PopulationChartCanvas;
   private colonyViz!: ColonyVisualizerCanvas;
 
-  // Local UI state for the drug ordering form & mentor expandable note
+  // Lightweight local UI state
+  private actionTab: ActionTabMode = 'auto';
   private selectedDrugId: AntibioticId = 'pip_tazo';
   private selectedDoseMg: number = ANTIBIOTICS.pip_tazo.defaultDoseMg;
   private selectedIntervalH: number = ANTIBIOTICS.pip_tazo.defaultIntervalH;
   private whyOpen = false;
-  private lastFlashedStageId: StageId | null = null;
-  private lastDrawerKey = '';
+  private lastActionKey = '';
   private lastDebriefOpen = false;
-  private lastMicroAstKey = '';
+  private lastLabViewKey = '';
+  private lastAutoStagePreset = 0;
 
   // Cached DOM references
   private startScreenEl!: HTMLElement;
   private consoleShellEl!: HTMLElement;
-  private hudClockEl!: HTMLElement;
-  private hudDemoBadgeEl!: HTMLElement;
-  private hudViewBtn!: HTMLButtonElement;
-  private hudSpeedBtn!: HTMLButtonElement;
-  private hudPauseBtn!: HTMLButtonElement;
-  private hudMentorBtn!: HTMLButtonElement;
-  private hudSoundBtn!: HTMLButtonElement;
-  private alarmStripEl!: HTMLElement;
-  private alarmTextEl!: HTMLElement;
-  private vitalsContainerEl!: HTMLElement;
-  private workspaceGridEl!: HTMLElement;
-  private stageListEl!: HTMLElement;
-  private regimenCardEl!: HTMLElement;
-  private eventLogEl!: HTMLElement;
-  private icuViewEl!: HTMLElement;
-  private microViewEl!: HTMLElement;
-  private microAstBoxEl!: HTMLElement;
-  private pkpdBadgeEl!: HTMLElement;
-  private popBadgeEl!: HTMLElement;
-  private rightColEl!: HTMLElement;
-  private mentorPanelEl!: HTMLElement;
-  private drawerPanelEl!: HTMLElement;
-  private feedbackBarEl!: HTMLElement;
-  private toolbarEl!: HTMLElement;
+  private clockEl!: HTMLElement;
+  private demoPillEl!: HTMLElement;
+  private tabSimBtn!: HTMLButtonElement;
+  private tabLabBtn!: HTMLButtonElement;
+  private pauseBtn!: HTMLButtonElement;
+  private speedBtn!: HTMLButtonElement;
+  private soundBtn!: HTMLButtonElement;
+  private endBtn!: HTMLButtonElement;
+  private alertBannerEl!: HTMLElement;
+  private alertTextEl!: HTMLElement;
+  private viewSimEl!: HTMLElement;
+  private viewLabEl!: HTMLElement;
+  private pillarsGridEl!: HTMLElement;
+  private drugHeaderPillEl!: HTMLElement;
+  private burdenHeaderPillEl!: HTMLElement;
+  private labTableBoxEl!: HTMLElement;
+  private stepDotsEl!: HTMLElement;
+  private coachBoxEl!: HTMLElement;
+  private actionTabsEl!: HTMLElement;
+  private actionAreaEl!: HTMLElement;
+  private toastBarEl!: HTMLElement;
   private pauseModalEl!: HTMLElement;
-  private helpModalEl!: HTMLElement;
   private debriefModalEl!: HTMLElement;
 
   constructor(
@@ -107,261 +124,197 @@ export class ClinicalDashboardUI {
     this.root.innerHTML = `
       <main id="start-screen" class="start-screen">
         <section class="start-card" aria-labelledby="app-title">
-          <div class="start-header">
-            <div>
-              <div class="start-kicker">MICU-04 · Antimicrobial Stewardship &amp; PK/PD Sandbox</div>
-              <h1 id="app-title" class="start-title">Stewardship Command</h1>
-              <p class="start-subtitle">ICU Sepsis De-escalation &amp; Synthetic Bacterial Population Dynamics Simulator</p>
-            </div>
-          </div>
+          <div class="start-kicker">Interactive Antibiotic Stewardship Sandbox</div>
+          <h1 id="app-title" class="start-title">Stewardship Command</h1>
+          <p class="start-subtitle">
+            Watch how antibiotic choices play out over 5 hospital days—balancing fast infection clearance, preventing drug-resistant superbugs, and protecting kidney and gut health.
+          </p>
 
           <div class="disclaimer-banner" role="note">
             <strong>Educational Simulation Only:</strong> ${escapeHtml(PATIENT_VIGNETTE.disclaimer)}
           </div>
 
-          <div class="start-grid">
-            <div class="start-box">
-              <h2>Case Vignette · ${escapeHtml(PATIENT_VIGNETTE.bedLabel)}</h2>
-              <p style="margin:0;color:var(--text-primary);font-size:13px;">${escapeHtml(PATIENT_VIGNETTE.summary)}</p>
-              <div class="vignette-stats">
-                <div class="vignette-stat"><span class="lbl">TEMP</span><span class="val vital-amber">39.2 °C</span></div>
-                <div class="vignette-stat"><span class="lbl">MAP</span><span class="val vital-red">61 mmHg</span></div>
-                <div class="vignette-stat"><span class="lbl">LACTATE</span><span class="val vital-amber">3.6 mmol/L</span></div>
-                <div class="vignette-stat"><span class="lbl">HR</span><span class="val vital-amber">118 bpm</span></div>
-                <div class="vignette-stat"><span class="lbl">CrCl</span><span class="val vital-cyan">68 mL/min</span></div>
-                <div class="vignette-stat"><span class="lbl">LOAD</span><span class="val vital-red">2.0×10⁶</span></div>
-              </div>
+          <div class="pillars-preview">
+            <div class="preview-box">
+              <h2>1. Clear the Infection</h2>
+              <p>Track how fast bacteria drop and keep the patient out of septic shock as fever and blood pressure stabilize.</p>
             </div>
-
-            <div class="start-box">
-              <h2>You Will (6 Clinical Stages)</h2>
-              <ol class="will-list">
-                <li>Draw blood cultures prior to antimicrobial administration</li>
-                <li>Initiate timely carbapenem-sparing empiric IV coverage</li>
-                <li>Interpret the 12h Gram stain &amp; rapid ID results</li>
-                <li>De-escalate on the 34h AST/MIC report to protect gut flora</li>
-                <li>Audit PK/PD &amp; renal troughs during transient sepsis AKI</li>
-                <li>Convert to renally adjusted oral therapy &amp; lock duration</li>
-              </ol>
+            <div class="preview-box">
+              <h2>2. Prevent Superbugs</h2>
+              <p>Keep antibiotic levels above the amber Danger Zone so tough resistant mutants cannot take over.</p>
+            </div>
+            <div class="preview-box">
+              <h2>3. Protect Kidneys &amp; Gut</h2>
+              <p>Switch to a targeted antibiotic once lab results arrive to spare kidney function and healthy gut bacteria.</p>
             </div>
           </div>
 
-          <div class="start-controls-hint">
-            Controls: <strong>1–7</strong> clinical toolbar · <strong>Tab</strong> ICU / Microbiology view · <strong>Space</strong> pause/play · <strong>M</strong> mentor · <strong>N</strong> sound · <strong>H</strong> keys · <strong>Esc</strong> pause menu
+          <div class="start-patient-strip">
+            <strong>Your Patient:</strong> A 64-year-old woman admitted with a severe urinary tract infection (fever 39.2 °C, low blood pressure, and high bacteria load). Follow 6 guided steps—or watch the autopilot demo run the full case in 20 seconds.
           </div>
 
           <div class="start-actions">
-            <button id="btn-enter-console" class="btn-primary" type="button">Enter ICU Console</button>
-            <button id="btn-watch-demo" class="btn-secondary" type="button">Watch a Demo First (Autopilot)</button>
+            <button id="btn-enter-console" class="btn-primary" type="button">Start Simulation</button>
+            <button id="btn-watch-demo" class="btn-secondary" type="button">Watch Guided Demo (Autopilot)</button>
           </div>
         </section>
       </main>
 
       <div id="console-shell" class="console-shell hidden">
-        <header class="top-hud">
-          <div class="hud-group">
-            <div class="brand-mark">
-              <span class="brand-dot" aria-hidden="true"></span>
-              <span>Stewardship Command</span>
-            </div>
-            <span class="hud-pill">Bed <strong>MICU-04</strong></span>
-            <span id="hud-clock" class="hud-pill mono">Day 1 · 00:00 (0.0h)</span>
-            <span id="hud-demo-badge" class="hud-pill demo-badge hidden">DEMO AUTOPILOT</span>
+        <header class="top-bar">
+          <div class="top-group">
+            <span class="brand-title">Stewardship Command</span>
+            <span id="hud-clock" class="clock-pill mono">Day 1 · 00:00</span>
+            <span id="hud-demo-badge" class="demo-pill hidden">AUTOPILOT DEMO</span>
           </div>
-          <div class="hud-group">
-            <button id="hud-view-btn" class="hud-btn" type="button" title="Toggle View (Tab)">View: ICU Console</button>
-            <button id="hud-speed-btn" class="hud-btn mono" type="button" title="Cycle Simulation Speed (6)">Speed: 2×</button>
-            <button id="hud-pause-btn" class="hud-btn" type="button" title="Pause / Resume (Space)">Pause</button>
-            <button id="hud-mentor-btn" class="hud-btn active" type="button" title="Toggle Mentor (M)">Mentor</button>
-            <button id="hud-sound-btn" class="hud-btn" type="button" title="Toggle Monitor Audio (N)">Sound: Off</button>
-            <button id="hud-help-btn" class="hud-btn" type="button" title="Keyboard Shortcuts (H)">Keys</button>
-            <button id="hud-end-btn" class="hud-btn btn-danger" type="button">End Case</button>
+
+          <div class="top-group">
+            <div class="view-tabs" role="tablist" aria-label="Simulator View">
+              <button id="tab-sim" class="tab-btn active" type="button" role="tab" aria-selected="true">Simulation</button>
+              <button id="tab-lab" class="tab-btn" type="button" role="tab" aria-selected="false">Lab &amp; Microscope</button>
+            </div>
+          </div>
+
+          <div class="top-group">
+            <button id="hud-pause-btn" class="top-btn" type="button">Pause</button>
+            <button id="hud-speed-btn" class="top-btn mono" type="button">2×</button>
+            <button id="hud-sound-btn" class="top-btn" type="button">Sound: Off</button>
+            <button id="hud-restart-btn" class="top-btn" type="button">Restart</button>
+            <button id="hud-end-btn" class="top-btn btn-danger-outline" type="button">End Case</button>
           </div>
         </header>
 
-        <section class="vitals-strip" aria-label="Bedside ICU Telemetry">
-          <div class="ecg-box">
-            <canvas id="canvas-ecg"></canvas>
-          </div>
-          <div id="vitals-tiles" style="display:contents;"></div>
-        </section>
-
-        <div id="alarm-strip" class="alarm-strip hidden" role="alert">
+        <div id="alarm-strip" class="alert-banner hidden" role="alert">
           <span id="alarm-text">Clinical alert</span>
-          <span>Inspect PK/PD &amp; Vitals</span>
+          <span style="font-size:13px;">Check the three health panels below</span>
         </div>
 
-        <div id="workspace-grid" class="workspace-grid">
-          <aside class="side-col" aria-label="Stewardship Checklist and Active Regimen">
-            <section class="panel">
-              <div class="panel-header">
-                <h2 class="panel-title">Clinical Stages (1–6)</h2>
-              </div>
-              <div id="stage-list" class="stage-list"></div>
-            </section>
+        <main class="main-layout">
+          <section class="left-stage" aria-label="Health Indicators and Live Charts">
+            <div id="pillars-grid" class="pillars-grid"></div>
 
-            <section class="panel">
-              <div class="panel-header">
-                <h2 class="panel-title">Active Regimen</h2>
-              </div>
-              <div id="regimen-card" class="regimen-card"></div>
-            </section>
-
-            <section class="panel" style="flex:1;min-height:110px;">
-              <div class="panel-header">
-                <h2 class="panel-title">Clinical Event Feed</h2>
-              </div>
-              <div id="event-log" class="event-log"></div>
-            </section>
-          </aside>
-
-          <section class="center-col" aria-label="Primary Clinical Visualization">
-            <div id="view-icu" class="view-panel">
-              <div class="chart-card">
+            <div id="view-sim" style="display:flex;flex-direction:column;gap:14px;">
+              <article class="chart-card">
                 <div class="chart-header">
-                  <h2 class="panel-title">PK/PD Plasma Exposure C(t) vs MIC / MPC (Mutant Selection Window)</h2>
+                  <div>
+                    <h2 class="chart-title">Antibiotic Level in Blood</h2>
+                    <p class="chart-subtitle">Stay above the amber Superbug Danger Zone without crossing the red Safety Limit.</p>
+                  </div>
                   <div class="chart-legend">
-                    <span class="legend-item"><span class="legend-swatch" style="background:#38bdf8;"></span>C(t)</span>
-                    <span class="legend-item"><span class="legend-swatch" style="background:#22c55e;"></span>MIC</span>
-                    <span class="legend-item"><span class="legend-swatch" style="background:#f59e0b;"></span>MPC / MSW</span>
-                    <span class="legend-item"><span class="legend-swatch" style="background:#ef4444;"></span>TOX</span>
-                    <span id="pkpd-badge" class="mono" style="color:var(--text-primary);"></span>
+                    <span class="legend-item"><span class="legend-dot" style="background:#0284c7;"></span>Drug Level</span>
+                    <span class="legend-item"><span class="legend-dot" style="background:#d97706;"></span>Danger Zone</span>
+                    <span id="drug-header-pill" class="status-badge badge-info">No Drug Yet</span>
                   </div>
                 </div>
-                <div class="chart-canvas-wrap">
+                <div class="chart-wrap">
                   <canvas id="canvas-pkpd"></canvas>
                 </div>
-              </div>
+              </article>
 
-              <div class="chart-card">
+              <article class="chart-card">
                 <div class="chart-header">
-                  <h2 class="panel-title">Synthetic Bacterial Population Dynamics (log10 CFU/mL)</h2>
+                  <div>
+                    <h2 class="chart-title">Bacterial Population Over Time</h2>
+                    <p class="chart-subtitle">Goal: drive all three groups below the green Cleared line while keeping red Superbugs near zero.</p>
+                  </div>
                   <div class="chart-legend">
-                    <span class="legend-item"><span class="legend-swatch" style="background:#22c55e;"></span>Susceptible (S)</span>
-                    <span class="legend-item"><span class="legend-swatch" style="background:#f59e0b;"></span>Persisters (P)</span>
-                    <span class="legend-item"><span class="legend-swatch" style="background:#ef4444;"></span>Resistant (R)</span>
-                    <span id="pop-badge" class="mono" style="color:var(--text-primary);"></span>
+                    <span class="legend-item"><span class="legend-dot" style="background:#16a34a;"></span>Normal</span>
+                    <span class="legend-item"><span class="legend-dot" style="background:#d97706;"></span>Hiding</span>
+                    <span class="legend-item"><span class="legend-dot" style="background:#dc2626;"></span>Superbugs</span>
+                    <span id="burden-header-pill" class="status-badge badge-warn">2.0×10⁶</span>
                   </div>
                 </div>
-                <div class="chart-canvas-wrap">
+                <div class="chart-wrap">
                   <canvas id="canvas-pop"></canvas>
                 </div>
-              </div>
+              </article>
             </div>
 
-            <div id="view-micro" class="view-panel hidden">
-              <div class="micro-grid">
-                <div class="chart-card">
-                  <div class="chart-header">
-                    <h2 class="panel-title">Live Synthetic Infection Compartment</h2>
-                    <div class="chart-legend">
-                      <span class="legend-item"><span class="legend-swatch" style="background:#22c55e;"></span>S</span>
-                      <span class="legend-item"><span class="legend-swatch" style="background:#f59e0b;"></span>P</span>
-                      <span class="legend-item"><span class="legend-swatch" style="background:#ef4444;"></span>R</span>
-                      <span class="legend-item"><span class="legend-swatch" style="background:#38bdf8;"></span>Drug</span>
-                    </div>
-                  </div>
-                  <div class="chart-canvas-wrap">
-                    <canvas id="canvas-colony"></canvas>
+            <div id="view-lab" class="lab-grid hidden">
+              <article class="chart-card">
+                <div class="chart-header">
+                  <div>
+                    <h2 class="chart-title">Live Bacteria Microscope</h2>
+                    <p class="chart-subtitle">Visual snapshot of normal (green), hiding (amber), and superbug (red) bacteria.</p>
                   </div>
                 </div>
+                <div class="colony-wrap">
+                  <canvas id="canvas-colony"></canvas>
+                </div>
+              </article>
 
-                <div class="chart-card" style="overflow-y:auto;">
-                  <div class="chart-header">
-                    <h2 class="panel-title">Microbiology &amp; Quantitative Antibiogram (AST / MIC)</h2>
+              <article class="chart-card">
+                <div class="chart-header">
+                  <div>
+                    <h2 class="chart-title">Lab Sensitivity Report (AST / MIC)</h2>
+                    <p class="chart-subtitle">Shows which antibiotics can kill this specific infection once blood cultures grow.</p>
                   </div>
-                  <div id="micro-ast-box"></div>
                 </div>
-              </div>
+                <div id="lab-table-box"></div>
+              </article>
             </div>
           </section>
 
-          <aside id="right-col" class="side-col" aria-label="Mentor and Clinical Order Panel">
-            <section id="mentor-panel" class="panel"></section>
-            <section id="drawer-panel" class="panel drawer-panel hidden"></section>
-          </aside>
-        </div>
+          <aside class="guide-panel" aria-label="Step-by-Step Guide and Actions">
+            <div id="step-dots" class="step-dots"></div>
+            <div id="coach-box" class="coach-box"></div>
 
-        <footer class="bottom-dock">
-          <div id="feedback-bar" class="feedback-bar info">
-            <span>Ready in MICU-04. Draw blood cultures (1) before ordering empiric therapy.</span>
-            <span class="mono" style="font-size:11px;color:var(--text-muted);">Educational mock ODE model</span>
-          </div>
-          <div id="toolbar" class="toolbar" role="toolbar" aria-label="Clinical Actions"></div>
-        </footer>
+            <div class="panel-divider"></div>
+
+            <div id="action-tabs" class="action-tabs"></div>
+            <div id="action-area" class="action-area"></div>
+
+            <div id="toast-bar" class="toast-bar info">
+              Start by drawing a blood sample so the lab can identify the bacteria.
+            </div>
+          </aside>
+        </main>
       </div>
 
       <div id="pause-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Simulation Paused">
         <div class="modal-card" style="max-width:440px;">
-          <h2 style="margin:0 0 8px;">Simulation Paused</h2>
-          <p style="margin:0 0 18px;color:var(--text-secondary);">Take your time reviewing PK/PD exposure, bacterial subpopulation trends, and lab timelines.</p>
+          <h2 style="margin:0 0 10px;font-size:22px;">Simulation Paused</h2>
+          <p style="margin:0 0 22px;color:var(--ink-secondary);">
+            Take your time inspecting the charts or adjusting your antibiotic plan.
+          </p>
           <div class="start-actions">
-            <button id="btn-resume-pause" class="btn-primary" type="button">Resume (Esc)</button>
+            <button id="btn-resume-pause" class="btn-primary" type="button">Resume</button>
             <button id="btn-restart-pause" class="btn-secondary" type="button">Restart Case</button>
           </div>
         </div>
       </div>
 
-      <div id="help-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Keyboard Shortcuts">
-        <div class="modal-card" style="max-width:520px;">
-          <div class="panel-header">
-            <h2 style="margin:0;">Keyboard Shortcuts &amp; Model Guide</h2>
-            <button id="btn-close-help" class="hud-btn" type="button">Close (H)</button>
-          </div>
-          <div class="audit-kv" style="margin-top:10px;">
-            <div class="audit-cell"><span class="k">1</span><span class="v">Draw Blood Cultures</span></div>
-            <div class="audit-cell"><span class="k">2</span><span class="v">Order / Switch Abx</span></div>
-            <div class="audit-cell"><span class="k">3</span><span class="v">Lab / AST Viewer</span></div>
-            <div class="audit-cell"><span class="k">4</span><span class="v">PK/PD &amp; Renal Audit</span></div>
-            <div class="audit-cell"><span class="k">5</span><span class="v">IV → PO Step-Down</span></div>
-            <div class="audit-cell"><span class="k">6 / [ ]</span><span class="v">Cycle Sim Speed</span></div>
-            <div class="audit-cell"><span class="k">7 / Tab</span><span class="v">ICU ↔ Micro View</span></div>
-            <div class="audit-cell"><span class="k">Space / Esc</span><span class="v">Pause / Overlay</span></div>
-            <div class="audit-cell"><span class="k">M / N</span><span class="v">Mentor / Audio</span></div>
-            <div class="audit-cell"><span class="k">Hover Chart</span><span class="v">Exact Time Readout</span></div>
-          </div>
-          <p style="font-size:12px;color:var(--text-secondary);margin:8px 0 0;">
-            <strong>Tip:</strong> Keep plasma concentration above <strong>MPC</strong> to prevent amplification inside the amber Mutant Selection Window (MIC–MPC), and de-escalate once AST confirms pan-susceptible <em>E. coli</em>.
-          </p>
-        </div>
-      </div>
-
-      <div id="debrief-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Clinical Stewardship Debrief">
+      <div id="debrief-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Simulation Scorecard">
         <div id="debrief-card" class="modal-card"></div>
       </div>
     `;
 
     this.startScreenEl = this.q('#start-screen');
     this.consoleShellEl = this.q('#console-shell');
-    this.hudClockEl = this.q('#hud-clock');
-    this.hudDemoBadgeEl = this.q('#hud-demo-badge');
-    this.hudViewBtn = this.q<HTMLButtonElement>('#hud-view-btn');
-    this.hudSpeedBtn = this.q<HTMLButtonElement>('#hud-speed-btn');
-    this.hudPauseBtn = this.q<HTMLButtonElement>('#hud-pause-btn');
-    this.hudMentorBtn = this.q<HTMLButtonElement>('#hud-mentor-btn');
-    this.hudSoundBtn = this.q<HTMLButtonElement>('#hud-sound-btn');
-    this.alarmStripEl = this.q('#alarm-strip');
-    this.alarmTextEl = this.q('#alarm-text');
-    this.vitalsContainerEl = this.q('#vitals-tiles');
-    this.workspaceGridEl = this.q('#workspace-grid');
-    this.stageListEl = this.q('#stage-list');
-    this.regimenCardEl = this.q('#regimen-card');
-    this.eventLogEl = this.q('#event-log');
-    this.icuViewEl = this.q('#view-icu');
-    this.microViewEl = this.q('#view-micro');
-    this.microAstBoxEl = this.q('#micro-ast-box');
-    this.pkpdBadgeEl = this.q('#pkpd-badge');
-    this.popBadgeEl = this.q('#pop-badge');
-    this.rightColEl = this.q('#right-col');
-    this.mentorPanelEl = this.q('#mentor-panel');
-    this.drawerPanelEl = this.q('#drawer-panel');
-    this.feedbackBarEl = this.q('#feedback-bar');
-    this.toolbarEl = this.q('#toolbar');
+    this.clockEl = this.q('#hud-clock');
+    this.demoPillEl = this.q('#hud-demo-badge');
+    this.tabSimBtn = this.q<HTMLButtonElement>('#tab-sim');
+    this.tabLabBtn = this.q<HTMLButtonElement>('#tab-lab');
+    this.pauseBtn = this.q<HTMLButtonElement>('#hud-pause-btn');
+    this.speedBtn = this.q<HTMLButtonElement>('#hud-speed-btn');
+    this.soundBtn = this.q<HTMLButtonElement>('#hud-sound-btn');
+    this.endBtn = this.q<HTMLButtonElement>('#hud-end-btn');
+    this.alertBannerEl = this.q('#alarm-strip');
+    this.alertTextEl = this.q('#alarm-text');
+    this.viewSimEl = this.q('#view-sim');
+    this.viewLabEl = this.q('#view-lab');
+    this.pillarsGridEl = this.q('#pillars-grid');
+    this.drugHeaderPillEl = this.q('#drug-header-pill');
+    this.burdenHeaderPillEl = this.q('#burden-header-pill');
+    this.labTableBoxEl = this.q('#lab-table-box');
+    this.stepDotsEl = this.q('#step-dots');
+    this.coachBoxEl = this.q('#coach-box');
+    this.actionTabsEl = this.q('#action-tabs');
+    this.actionAreaEl = this.q('#action-area');
+    this.toastBarEl = this.q('#toast-bar');
     this.pauseModalEl = this.q('#pause-modal');
-    this.helpModalEl = this.q('#help-modal');
     this.debriefModalEl = this.q('#debrief-modal');
 
-    this.ecgViz = new EcgMonitorCanvas(this.q<HTMLCanvasElement>('#canvas-ecg'));
     this.pkpdViz = new PkPdChartCanvas(this.q<HTMLCanvasElement>('#canvas-pkpd'));
     this.popViz = new PopulationChartCanvas(this.q<HTMLCanvasElement>('#canvas-pop'));
     this.colonyViz = new ColonyVisualizerCanvas(this.q<HTMLCanvasElement>('#canvas-colony'));
@@ -378,67 +331,57 @@ export class ClinicalDashboardUI {
   private bindStaticEvents(): void {
     this.q('#btn-enter-console').addEventListener('click', () => {
       this.onUnlockAudio();
+      this.actionTab = 'auto';
       this.onUserAction({ type: 'START_CASE', demoMode: false });
     });
 
     this.q('#btn-watch-demo').addEventListener('click', () => {
       this.onUnlockAudio();
+      this.actionTab = 'auto';
       this.onUserAction({ type: 'START_CASE', demoMode: true });
     });
 
-    this.hudViewBtn.addEventListener('click', () => this.onUserAction({ type: 'TOGGLE_VIEW' }));
-    this.hudSpeedBtn.addEventListener('click', () => this.onUserAction({ type: 'CYCLE_SPEED' }));
-    this.hudPauseBtn.addEventListener('click', () => {
-      const isPaused = this.hudPauseBtn.dataset.paused === 'true';
+    this.tabSimBtn.addEventListener('click', () =>
+      this.onUserAction({ type: 'SET_VIEW', view: 'icu' }),
+    );
+    this.tabLabBtn.addEventListener('click', () =>
+      this.onUserAction({ type: 'SET_VIEW', view: 'micro' }),
+    );
+
+    this.pauseBtn.addEventListener('click', () => {
+      const isPaused = this.pauseBtn.dataset.paused === 'true';
       this.onUserAction({ type: 'SET_PAUSED', paused: !isPaused });
     });
-    this.hudMentorBtn.addEventListener('click', () => this.onUserAction({ type: 'TOGGLE_MENTOR' }));
-    this.hudSoundBtn.addEventListener('click', () => {
+    this.speedBtn.addEventListener('click', () => this.onUserAction({ type: 'CYCLE_SPEED' }));
+    this.soundBtn.addEventListener('click', () => {
       this.onUnlockAudio();
       this.onUserAction({ type: 'TOGGLE_SOUND' });
     });
-    this.q('#hud-help-btn').addEventListener('click', () =>
-      this.onUserAction({ type: 'SET_HELP_OPEN', open: true }),
-    );
-    this.q('#hud-end-btn').addEventListener('click', () =>
-      this.onUserAction({ type: 'END_CASE' }),
-    );
+    this.q('#hud-restart-btn').addEventListener('click', () => {
+      this.actionTab = 'auto';
+      this.onUserAction({ type: 'RESET_CASE', demoMode: false, autoStart: true });
+    });
+    this.endBtn.addEventListener('click', () => this.onUserAction({ type: 'END_CASE' }));
 
     this.q('#btn-resume-pause').addEventListener('click', () =>
       this.onUserAction({ type: 'SET_PAUSED', paused: false }),
     );
-    this.q('#btn-restart-pause').addEventListener('click', () =>
-      this.onUserAction({ type: 'RESET_CASE', demoMode: false, autoStart: true }),
-    );
-    this.q('#btn-close-help').addEventListener('click', () =>
-      this.onUserAction({ type: 'SET_HELP_OPEN', open: false }),
-    );
+    this.q('#btn-restart-pause').addEventListener('click', () => {
+      this.actionTab = 'auto';
+      this.onUserAction({ type: 'RESET_CASE', demoMode: false, autoStart: true });
+    });
   }
 
-  /**
-   * Per-frame high-FPS canvas update (ECG sweep, PK/PD chart, population chart, colony visualizer).
-   * Returns true if an ECG R-wave peak fired on this frame.
-   */
-  renderFrame(state: SimulationState, realDtSec: number): boolean {
-    if (!state.started) return false;
-    const rPeak = this.ecgViz.update(
-      realDtSec,
-      state.physiology.hr,
-      state.physiology.sepsisSeverity,
-      state.paused,
-    );
+  renderFrame(state: SimulationState, realDtSec: number): void {
+    if (!state.started) return;
     if (state.activeView === 'icu') {
       this.pkpdViz.render(state);
       this.popViz.render(state);
     } else {
       this.colonyViz.render(state, realDtSec);
     }
-    return rPeak;
   }
 
-  /**
-   * Synchronizes DOM panels with current SimulationState.
-   */
   syncState(state: SimulationState): void {
     this.startScreenEl.classList.toggle('hidden', state.started);
     this.consoleShellEl.classList.toggle('hidden', !state.started);
@@ -447,85 +390,86 @@ export class ClinicalDashboardUI {
     const stageEval = getStageEvaluation(state);
     const speedLabel = SIMULATION_CONFIG.speedLabels[state.speedIndex] ?? '2×';
 
-    // Top HUD
-    this.hudClockEl.textContent = formatClock(state.simTimeH);
-    this.hudDemoBadgeEl.classList.toggle('hidden', !state.demoMode);
-    this.hudViewBtn.textContent =
-      state.activeView === 'icu' ? 'View: ICU Console' : 'View: Microbiology';
-    this.hudSpeedBtn.textContent = `Speed: ${speedLabel}`;
-    this.hudPauseBtn.textContent = state.paused ? 'Resume' : 'Pause';
-    this.hudPauseBtn.dataset.paused = String(state.paused);
-    this.hudPauseBtn.classList.toggle('active', state.paused);
-    this.hudMentorBtn.classList.toggle('active', state.mentorOpen);
-    this.hudSoundBtn.textContent = state.soundEnabled ? 'Sound: On' : 'Sound: Off';
-    this.hudSoundBtn.classList.toggle('active', state.soundEnabled);
-    const endBtn = this.q<HTMLButtonElement>('#hud-end-btn');
-    endBtn.textContent = state.caseEnded ? 'View Debrief' : 'End Case';
-    endBtn.classList.toggle('btn-danger', !state.caseEnded);
-    endBtn.classList.toggle('active', state.caseEnded);
-
-    // Alarm Strip
-    this.alarmStripEl.classList.toggle('hidden', !state.physiology.alarmActive);
-    if (state.physiology.alarmReason) {
-      this.alarmTextEl.textContent = `ALARM · ${state.physiology.alarmReason}`;
+    // Pre-select the natural next antibiotic when entering Stage 4 (Ceftriaxone)
+    if (stageEval.currentStageId === 4 && this.lastAutoStagePreset !== 4) {
+      this.lastAutoStagePreset = 4;
+      this.selectedDrugId = 'ceftriaxone';
+      this.selectedDoseMg = ANTIBIOTICS.ceftriaxone.defaultDoseMg;
+      this.selectedIntervalH = ANTIBIOTICS.ceftriaxone.defaultIntervalH;
+    } else if (stageEval.currentStageId <= 2 && this.lastAutoStagePreset !== 2) {
+      this.lastAutoStagePreset = 2;
+      this.selectedDrugId = 'pip_tazo';
+      this.selectedDoseMg = ANTIBIOTICS.pip_tazo.defaultDoseMg;
+      this.selectedIntervalH = ANTIBIOTICS.pip_tazo.defaultIntervalH;
     }
 
-    // Bedside Vitals Tiles
-    this.renderVitals(state);
+    // Top bar
+    this.clockEl.textContent = formatClock(state.simTimeH);
+    this.demoPillEl.classList.toggle('hidden', !state.demoMode);
+    this.tabSimBtn.classList.toggle('active', state.activeView === 'icu');
+    this.tabSimBtn.setAttribute('aria-selected', String(state.activeView === 'icu'));
+    this.tabLabBtn.classList.toggle('active', state.activeView === 'micro');
+    this.tabLabBtn.setAttribute('aria-selected', String(state.activeView === 'micro'));
 
-    // Dual view switching
-    this.icuViewEl.classList.toggle('hidden', state.activeView !== 'icu');
-    this.microViewEl.classList.toggle('hidden', state.activeView !== 'micro');
+    this.pauseBtn.textContent = state.paused ? 'Play' : 'Pause';
+    this.pauseBtn.dataset.paused = String(state.paused);
+    this.pauseBtn.classList.toggle('active', state.paused);
+    this.speedBtn.textContent = `Speed ${speedLabel}`;
+    this.soundBtn.textContent = state.soundEnabled ? 'Sound: On' : 'Sound: Off';
+    this.soundBtn.classList.toggle('active', state.soundEnabled);
+    this.endBtn.textContent = state.caseEnded ? 'View Scorecard' : 'End Case';
+    this.endBtn.classList.toggle('btn-danger-outline', !state.caseEnded);
+    this.endBtn.classList.toggle('btn-soft', state.caseEnded);
 
-    // Live chart badges
+    // Alert banner
+    this.alertBannerEl.classList.toggle('hidden', !state.physiology.alarmActive);
+    if (state.physiology.alarmReason) {
+      this.alertTextEl.textContent = `Alert: ${state.physiology.alarmReason}`;
+    }
+
+    // Views
+    this.viewSimEl.classList.toggle('hidden', state.activeView !== 'icu');
+    this.viewLabEl.classList.toggle('hidden', state.activeView !== 'micro');
+
+    // Three Core Pillars
+    this.renderThreePillars(state);
+
+    // Chart Header Pills
     const activeDrug = state.regimen ? ANTIBIOTICS[state.regimen.drugId] : null;
-    const zone = classifyMswZone(state.pk.plasmaMgL, activeDrug);
-    this.pkpdBadgeEl.textContent = activeDrug
-      ? `${activeDrug.shortName}: ${state.pk.plasmaMgL.toFixed(2)} mg/L (${zone.replace('_', ' ').toUpperCase()})`
-      : 'No Active Drug';
+    this.drugHeaderPillEl.textContent = activeDrug
+      ? `${activeDrug.shortName.replace(' PO', '')} ${state.regimen!.doseMg} mg ${activeDrug.route} q${state.regimen!.intervalH}h`
+      : 'No Drug Active';
+
     const totalBurden = getTotalBurden(state.population);
-    this.popBadgeEl.textContent =
-      totalBurden < 1 ? 'Total: Eradicated' : `Total: ${totalBurden.toExponential(2)} CFU/mL`;
+    this.burdenHeaderPillEl.textContent =
+      totalBurden < 1 ? 'Eradicated' : `${totalBurden.toExponential(1)} CFU/mL`;
+    this.burdenHeaderPillEl.className = `status-badge ${
+      totalBurden <= 100 ? 'badge-ok' : totalBurden >= 1e7 ? 'badge-danger' : 'badge-warn'
+    }`;
 
-    // Left Column
-    this.renderStages(state, stageEval);
-    this.renderRegimenCard(state);
-    this.renderEvents(state);
-
-    // Microbiology Antibiogram Box (when in micro view)
+    // Lab & Microscope Table (when visible)
     if (state.activeView === 'micro') {
       const report = evaluateLabReport(state.lab, state.simTimeH);
-      const microKey = `${report.culturesDrawn}-${report.gramStainReady}-${report.speciesIdReady}-${report.astReady}-${Math.floor(state.simTimeH)}`;
-      if (microKey !== this.lastMicroAstKey) {
-        this.lastMicroAstKey = microKey;
-        this.renderMicroAstBox(state);
+      const key = `${report.culturesDrawn}-${report.gramStainReady}-${report.speciesIdReady}-${report.astReady}-${Math.floor(state.simTimeH)}`;
+      if (key !== this.lastLabViewKey) {
+        this.lastLabViewKey = key;
+        this.renderLabTable(state);
       }
     }
 
-    // Right Column visibility (show if mentor open OR a drawer is open)
-    const showRightCol = state.mentorOpen || state.activeDrawer !== 'none';
-    this.workspaceGridEl.classList.toggle('mentor-collapsed', !showRightCol);
-    this.rightColEl.classList.toggle('hidden', !showRightCol);
-    this.mentorPanelEl.classList.toggle('hidden', !state.mentorOpen);
-    this.renderMentor(state, stageEval);
-    this.renderDrawer(state);
+    // Right Guide Panel
+    this.renderStepDots(stageEval);
+    this.renderCoach(state, stageEval);
+    this.renderActionPanel(state, stageEval);
 
-    // Feedback bar
     if (state.feedback) {
-      this.feedbackBarEl.className = `feedback-bar ${state.feedback.tone}`;
-      this.feedbackBarEl.innerHTML = `
-        <span>${escapeHtml(state.feedback.text)}</span>
-        <span class="mono" style="font-size:11px;opacity:0.8;">t = ${state.feedback.atSimH.toFixed(1)}h</span>
-      `;
+      this.toastBarEl.className = `toast-bar ${state.feedback.tone}`;
+      this.toastBarEl.textContent = state.feedback.text;
     }
 
-    // Bottom 1-7 Toolbar
-    this.renderToolbar(state, speedLabel);
-
     // Overlays
-    const showPauseOverlay = state.paused && !state.debriefOpen && !state.helpOpen && !state.caseEnded;
-    this.pauseModalEl.classList.toggle('hidden', !showPauseOverlay);
-    this.helpModalEl.classList.toggle('hidden', !state.helpOpen);
+    const showPause = state.paused && !state.debriefOpen && !state.caseEnded;
+    this.pauseModalEl.classList.toggle('hidden', !showPause);
     this.debriefModalEl.classList.toggle('hidden', !state.debriefOpen);
 
     if (state.debriefOpen && !this.lastDebriefOpen) {
@@ -534,196 +478,256 @@ export class ClinicalDashboardUI {
     this.lastDebriefOpen = state.debriefOpen;
   }
 
-  private renderVitals(state: SimulationState): void {
+  /**
+   * Renders the 3 core educational pillars requested by the user:
+   * 1. Infection Clearance Rate & Sepsis Shock Indicator
+   * 2. Superbug Creation & Drug Zone
+   * 3. Patient Health (Kidney Vitals & Gut Microbiome)
+   */
+  private renderThreePillars(state: SimulationState): void {
     const p = state.physiology;
-    const tile = (
-      label: string,
-      unit: string,
-      value: string,
-      colorClass: string,
-      severity: '' | 'warn' | 'danger' = '',
-    ): string => `
-      <div class="vital-tile ${severity}">
-        <div class="vital-label"><span>${label}</span><span>${unit}</span></div>
-        <div class="vital-value ${colorClass}">${value}</div>
-      </div>
-    `;
+    const drug = state.regimen ? ANTIBIOTICS[state.regimen.drugId] : null;
+    const clearedPct = getClearancePercent(state.population);
+    const logClearPerDay = getLogClearancePerDay(state.population, state.pk.plasmaMgL, drug);
+    const totalBurden = getTotalBurden(state.population);
 
-    this.vitalsContainerEl.innerHTML = [
-      tile('HR', 'bpm', String(Math.round(p.hr)), p.hr > 110 ? 'vital-amber' : 'vital-green', p.hr > 125 ? 'warn' : ''),
-      tile(
-        'MAP',
-        'mmHg',
-        String(Math.round(p.map)),
-        p.map < 60 ? 'vital-red' : p.map < 68 ? 'vital-amber' : 'vital-green',
-        p.map < 60 ? 'danger' : p.map < 68 ? 'warn' : '',
-      ),
-      tile(
-        'TEMP',
-        '°C',
-        p.tempC.toFixed(1),
-        p.tempC >= 38.5 ? 'vital-amber' : 'vital-cyan',
-        p.tempC >= 39.2 ? 'warn' : '',
-      ),
-      tile('SpO2', '%', String(Math.round(p.spo2)), p.spo2 < 92 ? 'vital-amber' : 'vital-cyan'),
-      tile(
-        'LACTATE',
-        'mmol',
-        p.lactate.toFixed(1),
-        p.lactate >= 4.0 ? 'vital-red' : p.lactate >= 2.0 ? 'vital-amber' : 'vital-green',
-        p.lactate >= 4.0 ? 'danger' : p.lactate >= 2.5 ? 'warn' : '',
-      ),
-      tile('WBC', '×10⁹', p.wbc.toFixed(1), p.wbc > 12 ? 'vital-amber' : 'vital-cyan'),
-      tile(
-        'CrCl',
-        'mL/m',
-        String(Math.round(p.crCl)),
-        p.crCl < 32 ? 'vital-red' : p.crCl < 50 ? 'vital-amber' : 'vital-cyan',
-        p.crCl < 32 ? 'danger' : p.crCl < 48 ? 'warn' : '',
-      ),
-      tile(
-        'FLORA',
-        'idx',
-        `${Math.round(p.microbiomeIndex)}%`,
-        p.microbiomeIndex < 40 ? 'vital-red' : p.microbiomeIndex < 68 ? 'vital-amber' : 'vital-green',
-        p.microbiomeIndex < 40 ? 'danger' : p.microbiomeIndex < 60 ? 'warn' : '',
-      ),
-    ].join('');
-  }
+    // 1. Infection & Sepsis Shock Pillar
+    let shockBadgeText = 'Stable';
+    let shockBadgeClass = 'badge-ok';
+    let infCardClass = 'status-ok';
+    let infMeterClass = 'meter-green';
 
-  private renderStages(
-    state: SimulationState,
-    stageEval: ReturnType<typeof getStageEvaluation>,
-  ): void {
-    const shouldFlashId =
-      state.lastStageCompletedId !== null && state.lastStageCompletedId !== this.lastFlashedStageId
-        ? state.lastStageCompletedId
-        : null;
-    if (shouldFlashId !== null) {
-      this.lastFlashedStageId = shouldFlashId;
+    if (p.map < 60 || p.lactate >= 4.0 || totalBurden >= 1e8) {
+      shockBadgeText = 'Sepsis Shock Risk';
+      shockBadgeClass = 'badge-danger';
+      infCardClass = 'status-danger';
+      infMeterClass = 'meter-red';
+    } else if (p.tempC > 38.0 || p.map < 68 || p.lactate >= 2.2) {
+      shockBadgeText = 'Sepsis Stress';
+      shockBadgeClass = 'badge-warn';
+      infCardClass = 'status-warn';
+      infMeterClass = 'meter-amber';
+    } else if (totalBurden <= 100) {
+      shockBadgeText = 'Infection Cleared';
+      shockBadgeClass = 'badge-ok';
+      infCardClass = 'status-ok';
+      infMeterClass = 'meter-green';
     }
 
-    this.stageListEl.innerHTML = stageEval.stages
+    let rateLabel = 'Cleared (<100 CFU/mL)';
+    if (totalBurden > 100) {
+      if (logClearPerDay > 1.5) {
+        rateLabel = `Clearing fast (-${logClearPerDay.toFixed(1)} log/day)`;
+      } else if (logClearPerDay > 0.15) {
+        rateLabel = `Clearing steadily (-${logClearPerDay.toFixed(1)} log/day)`;
+      } else if (logClearPerDay < -0.15) {
+        rateLabel = `Growing (+${Math.abs(logClearPerDay).toFixed(1)} log/day)`;
+      } else {
+        rateLabel = 'Holding steady';
+      }
+    }
+
+    // 2. Superbug Creation Pillar
+    const resPct = Math.round(getResistantFraction(state.population) * 100);
+    const zone = classifyMswZone(state.pk.plasmaMgL, drug);
+    let sbBadgeText = 'Low Risk';
+    let sbBadgeClass = 'badge-ok';
+    let sbCardClass = 'status-ok';
+    let sbMeterClass = 'meter-green';
+    let sbExplain = 'Drug level is above target, blocking resistant mutants.';
+
+    if (resPct >= 25 && totalBurden > 1e3) {
+      sbBadgeText = 'Superbug Takeover';
+      sbBadgeClass = 'badge-danger';
+      sbCardClass = 'status-danger';
+      sbMeterClass = 'meter-red';
+      sbExplain = 'Resistant mutants now dominate because drug stayed too weak.';
+    } else if (zone === 'msw') {
+      sbBadgeText = 'Danger Zone (MSW)';
+      sbBadgeClass = 'badge-warn';
+      sbCardClass = 'status-warn';
+      sbMeterClass = 'meter-amber';
+      sbExplain = 'Drug is between Min and Safe Target — superbugs can multiply here.';
+    } else if (zone === 'toxic') {
+      sbBadgeText = 'Dose Too High';
+      sbBadgeClass = 'badge-danger';
+      sbCardClass = 'status-danger';
+      sbMeterClass = 'meter-red';
+      sbExplain = 'Drug crossed the safety limit — lower dose or stretch interval.';
+    } else if (!drug || zone === 'below_mic') {
+      sbBadgeText = drug ? 'Ineffective Level' : 'No Drug Yet';
+      sbBadgeClass = 'badge-warn';
+      sbCardClass = 'status-warn';
+      sbMeterClass = 'meter-amber';
+      sbExplain = drug
+        ? 'Current antibiotic is below effective level for this E. coli infection.'
+        : 'Start an active antibiotic after drawing a blood sample.';
+    }
+
+    // 3. Patient Health (Kidneys & Gut Microbiome) Pillar
+    const crCl = Math.round(p.crCl);
+    const flora = Math.round(p.microbiomeIndex);
+    const kidneyPct = Math.max(8, Math.min(100, Math.round((crCl / 90) * 100)));
+
+    const kidneyNote = crCl < 35 ? 'Kidney Stress' : crCl < 50 ? 'Mild AKI Dip' : 'Healthy';
+    const kidneyMeter = crCl < 35 ? 'meter-red' : crCl < 50 ? 'meter-amber' : 'meter-blue';
+    const floraNote = flora < 42 ? 'High C. diff Risk' : flora < 68 ? 'Disrupted' : 'Protected';
+    const floraMeter = flora < 42 ? 'meter-red' : flora < 68 ? 'meter-amber' : 'meter-green';
+
+    let healthBadgeText = 'Protected';
+    let healthBadgeClass = 'badge-ok';
+    let healthCardClass = 'status-ok';
+    if (crCl < 35 || flora < 42) {
+      healthBadgeText = 'Organ / Gut Alert';
+      healthBadgeClass = 'badge-danger';
+      healthCardClass = 'status-danger';
+    } else if (crCl < 50 || flora < 68) {
+      healthBadgeText = 'Watch Closely';
+      healthBadgeClass = 'badge-warn';
+      healthCardClass = 'status-warn';
+    }
+
+    this.pillarsGridEl.innerHTML = `
+      <article class="pillar-card ${infCardClass}">
+        <div class="pillar-top">
+          <span class="pillar-label">1. Infection &amp; Sepsis</span>
+          <span class="status-badge ${shockBadgeClass}">${shockBadgeText}</span>
+        </div>
+        <div class="pillar-metric mono">${clearedPct >= 99.9 ? '100%' : `${clearedPct.toFixed(1)}%`} Cleared</div>
+        <div class="meter-track"><div class="meter-fill ${infMeterClass}" style="width:${Math.max(4, Math.round(clearedPct))}%;"></div></div>
+        <div class="pillar-subtext">
+          <strong>${rateLabel}</strong><br />
+          Fever ${p.tempC.toFixed(1)} °C · BP ${Math.round(p.map)} mmHg · Lactate ${p.lactate.toFixed(1)}
+        </div>
+      </article>
+
+      <article class="pillar-card ${sbCardClass}">
+        <div class="pillar-top">
+          <span class="pillar-label">2. Superbug Creation</span>
+          <span class="status-badge ${sbBadgeClass}">${sbBadgeText}</span>
+        </div>
+        <div class="pillar-metric mono">${resPct}% Superbugs</div>
+        <div class="meter-track"><div class="meter-fill ${sbMeterClass}" style="width:${Math.max(resPct > 0 ? 6 : 2, resPct)}%;"></div></div>
+        <div class="pillar-subtext">${sbExplain}</div>
+      </article>
+
+      <article class="pillar-card ${healthCardClass}">
+        <div class="pillar-top">
+          <span class="pillar-label">3. Kidneys &amp; Gut Flora</span>
+          <span class="status-badge ${healthBadgeClass}">${healthBadgeText}</span>
+        </div>
+        <div class="dual-health">
+          <div class="health-item">
+            <span class="health-title">Kidneys (CrCl)</span>
+            <span class="health-val mono">${crCl} <span style="font-size:12px;font-weight:500;color:var(--ink-muted);">mL/m</span></span>
+            <div class="meter-track"><div class="meter-fill ${kidneyMeter}" style="width:${kidneyPct}%;"></div></div>
+            <span class="health-note">${kidneyNote}</span>
+          </div>
+          <div class="health-item">
+            <span class="health-title">Gut Microbiome</span>
+            <span class="health-val mono">${flora}%</span>
+            <div class="meter-track"><div class="meter-fill ${floraMeter}" style="width:${flora}%;"></div></div>
+            <span class="health-note">${floraNote}</span>
+          </div>
+        </div>
+      </article>
+    `;
+  }
+
+  private renderStepDots(stageEval: ReturnType<typeof getStageEvaluation>): void {
+    this.stepDotsEl.innerHTML = stageEval.stages
       .map((s) => {
         const isCurrent = !stageEval.allCompleted && s.id === stageEval.currentStageId;
-        const cls = [
-          'stage-item',
-          s.completed ? 'done' : '',
-          isCurrent ? 'current' : '',
-          s.id === shouldFlashId ? 'flash' : '',
-        ]
+        const cls = ['step-dot', s.completed ? 'done' : '', isCurrent ? 'current' : '']
           .filter(Boolean)
           .join(' ');
-        const mark = s.completed ? '✓' : isCurrent ? '▸' : String(s.id);
-        const timeStr = s.completedAtH !== null ? `${s.completedAtH.toFixed(0)}h` : '';
+        const mark = s.completed ? '✓' : String(s.id);
+        const time = s.completedAtH !== null ? `${s.completedAtH.toFixed(0)}h` : `Step ${s.id}`;
         return `
-          <div class="${cls}">
-            <span><strong>${mark}</strong> ${escapeHtml(s.shortTitle)}</span>
-            <span class="stage-time">${timeStr}</span>
+          <div class="${cls}" title="${escapeHtml(s.shortTitle)}">
+            <span>${mark}</span>
+            <span class="dot-time mono">${time}</span>
           </div>
         `;
       })
       .join('');
   }
 
-  private renderRegimenCard(state: SimulationState): void {
-    if (!state.regimen) {
-      this.regimenCardEl.innerHTML = `
-        <div class="regimen-name" style="color:var(--text-muted);">No Active Antimicrobial</div>
-        <div class="regimen-meta">Press 2 (Order / Switch Abx) to prescribe</div>
-      `;
-      return;
-    }
-    const drug = ANTIBIOTICS[state.regimen.drugId];
-    const tHalf = computeEffectiveHalfLife(drug, state.physiology.crCl);
-    this.regimenCardEl.innerHTML = `
-      <div class="regimen-name">${escapeHtml(drug.name)}</div>
-      <div class="regimen-meta">${state.regimen.doseMg} mg ${drug.route} q${state.regimen.intervalH}h · t½ ${tHalf.toFixed(1)}h</div>
-      <div class="regimen-meta">MIC ${drug.micMgL} · MPC ${drug.mpcMgL} · C(t) ${state.pk.plasmaMgL.toFixed(2)} mg/L</div>
-    `;
-  }
-
-  private renderEvents(state: SimulationState): void {
-    const latest = [...state.events].reverse().slice(0, 10);
-    this.eventLogEl.innerHTML = latest
-      .map(
-        (ev) => `
-        <div class="event-row ${ev.tone}">
-          <span class="event-time">${ev.atSimH.toFixed(0)}h</span>
-          <span>${escapeHtml(ev.text)}</span>
-        </div>
-      `,
-      )
-      .join('');
-  }
-
-  private renderMentor(
+  private renderCoach(
     state: SimulationState,
     stageEval: ReturnType<typeof getStageEvaluation>,
   ): void {
     const activeStage =
       stageEval.stages.find((s) => s.id === stageEval.currentStageId) ?? stageEval.stages[5]!;
 
-    this.mentorPanelEl.innerHTML = `
-      <div class="panel-header">
-        <h2 class="panel-title">Clinical Mentor</h2>
-        <span class="mono" style="font-size:11px;color:var(--signal-cyan);">${stageEval.progressPercent}%</span>
-      </div>
-      <div class="mentor-progress">
-        <div class="mentor-progress-fill" style="width:${stageEval.progressPercent}%;"></div>
-      </div>
+    this.coachBoxEl.innerHTML = `
+      <h2 class="coach-title">${escapeHtml(activeStage.title)}</h2>
+      <p class="coach-goal">${escapeHtml(activeStage.goal)}</p>
       ${
         state.demoMode && state.demoNarration
-          ? `<div class="mentor-demo-note"><strong>DEMO:</strong> ${escapeHtml(state.demoNarration)}</div>`
-          : ''
+          ? `<div class="demo-callout"><strong>Autopilot:</strong> ${escapeHtml(state.demoNarration)}</div>`
+          : `<div class="coach-hint">${escapeHtml(stageEval.mentorHint)}</div>`
       }
-      <div class="mentor-step-title">${escapeHtml(activeStage.title)}</div>
-      <p class="mentor-goal">${escapeHtml(activeStage.goal)}</p>
-      <div class="subtask-list">
-        ${activeStage.subTasks
-          .map(
-            (t) => `
-          <div class="subtask-row ${t.done ? 'done' : ''}">
-            <span>${t.done ? '☑' : '☐'}</span>
-            <span>${escapeHtml(t.label)}</span>
-          </div>
-        `,
-          )
-          .join('')}
-      </div>
-      <div class="mentor-hint">${escapeHtml(stageEval.mentorHint)}</div>
-      <button id="btn-why-step" class="why-toggle" type="button">
-        ${this.whyOpen ? 'Hide "Why this step?"' : 'Why this step?'}
+      <button id="btn-why-step" class="why-btn" type="button">
+        ${this.whyOpen ? 'Hide explanation' : 'Why does this step matter?'}
       </button>
-      ${this.whyOpen ? `<div class="why-note">${escapeHtml(activeStage.whyNote)}</div>` : ''}
+      ${this.whyOpen ? `<div class="why-body">${escapeHtml(activeStage.whyNote)}</div>` : ''}
     `;
 
-    this.mentorPanelEl.querySelector('#btn-why-step')?.addEventListener('click', () => {
+    this.coachBoxEl.querySelector('#btn-why-step')?.addEventListener('click', () => {
       this.whyOpen = !this.whyOpen;
-      this.renderMentor(state, stageEval);
+      this.renderCoach(state, stageEval);
     });
   }
 
-  private renderDrawer(state: SimulationState): void {
-    if (state.activeDrawer === 'none') {
-      this.drawerPanelEl.classList.add('hidden');
-      this.lastDrawerKey = 'none';
-      return;
-    }
-
+  private renderActionPanel(
+    state: SimulationState,
+    stageEval: ReturnType<typeof getStageEvaluation>,
+  ): void {
     const report = evaluateLabReport(state.lab, state.simTimeH);
     const stable = isStableForOralSwitch(state.physiology, state.population);
-    const drawerKey = [
-      state.activeDrawer,
+
+    const tabs: Array<{ id: ActionTabMode; label: string }> = [
+      { id: 'auto', label: 'Next Step' },
+      { id: 'drugs', label: 'Drugs' },
+      { id: 'labs', label: 'Labs' },
+      { id: 'kidneys', label: 'Kidneys' },
+    ];
+
+    this.actionTabsEl.innerHTML = tabs
+      .map(
+        (t) => `
+        <button
+          type="button"
+          class="action-tab ${this.actionTab === t.id ? 'active' : ''}"
+          data-action-tab="${t.id}"
+        >${t.label}</button>
+      `,
+      )
+      .join('');
+
+    this.actionTabsEl.querySelectorAll<HTMLButtonElement>('[data-action-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.actionTab = btn.dataset.actionTab as ActionTabMode;
+        this.lastActionKey = '';
+        this.renderActionPanel(state, stageEval);
+      });
+    });
+
+    const key = [
+      this.actionTab,
+      stageEval.currentStageId,
+      stageEval.allCompleted,
       this.selectedDrugId,
       this.selectedDoseMg,
       this.selectedIntervalH,
       Math.round(state.physiology.crCl),
+      report.culturesDrawn,
       report.gramStainReady,
-      report.speciesIdReady,
       report.astReady,
       state.flags.gramStainReviewed,
       state.flags.astReviewed,
+      state.flags.deescalatedToTargetedIv,
       state.flags.renalAuditCompleted,
       state.flags.switchedToPo,
       state.flags.dischargePlanLocked,
@@ -733,22 +737,75 @@ export class ClinicalDashboardUI {
       state.regimen?.intervalH ?? 0,
     ].join('|');
 
-    this.drawerPanelEl.classList.remove('hidden');
-    if (drawerKey === this.lastDrawerKey) return;
-    this.lastDrawerKey = drawerKey;
+    if (key === this.lastActionKey) return;
+    this.lastActionKey = key;
 
-    if (state.activeDrawer === 'order_abx') {
-      this.renderOrderDrawer(state);
-    } else if (state.activeDrawer === 'labs') {
-      this.renderLabsDrawer(state);
-    } else if (state.activeDrawer === 'pkpd_audit') {
-      this.renderAuditDrawer(state);
-    } else if (state.activeDrawer === 'oral_switch') {
-      this.renderOralSwitchDrawer(state);
+    // Resolve which inline control to show
+    if (this.actionTab === 'drugs') {
+      this.renderDrugPicker(state);
+      return;
+    }
+    if (this.actionTab === 'labs') {
+      this.renderLabsAction(state);
+      return;
+    }
+    if (this.actionTab === 'kidneys') {
+      this.renderKidneyCheckAction(state);
+      return;
+    }
+
+    // Smart "Next Step" view showing the exact right controls for the active stage
+    if (stageEval.allCompleted) {
+      this.actionAreaEl.innerHTML = `
+        <button id="btn-open-scorecard" class="btn-primary" type="button" style="width:100%;">
+          Open Final Scorecard
+        </button>
+      `;
+      this.actionAreaEl.querySelector('#btn-open-scorecard')?.addEventListener('click', () => {
+        this.onUserAction({ type: 'END_CASE' });
+      });
+      return;
+    }
+
+    switch (stageEval.currentStageId) {
+      case 1:
+        this.actionAreaEl.innerHTML = `
+          <button id="btn-draw-cultures" class="btn-primary" type="button" style="width:100%;">
+            Draw Blood Sample (Cultures)
+          </button>
+        `;
+        this.actionAreaEl.querySelector('#btn-draw-cultures')?.addEventListener('click', () => {
+          this.onUserAction({ type: 'DRAW_CULTURES' });
+        });
+        break;
+
+      case 2:
+        this.renderDrugPicker(state);
+        break;
+
+      case 3:
+        this.renderLabsAction(state);
+        break;
+
+      case 4:
+        if (!state.flags.astReviewed) {
+          this.renderLabsAction(state);
+        } else {
+          this.renderDrugPicker(state);
+        }
+        break;
+
+      case 5:
+        this.renderKidneyCheckAction(state);
+        break;
+
+      case 6:
+        this.renderOralSwitchAction(state);
+        break;
     }
   }
 
-  private renderOrderDrawer(state: SimulationState): void {
+  private renderDrugPicker(state: SimulationState): void {
     const drug = ANTIBIOTICS[this.selectedDrugId];
     const pred = estimateSteadyStatePeakTrough(
       drug,
@@ -756,117 +813,109 @@ export class ClinicalDashboardUI {
       this.selectedIntervalH,
       state.physiology.crCl,
     );
-    const troughOk = drug.activeAgainstPathogen && pred.troughMgL >= drug.mpcMgL;
-    const toxWarn = pred.peakMgL >= drug.toxicityMgL;
+    const safeTrough = drug.activeAgainstPathogen && pred.troughMgL >= drug.mpcMgL;
+    const highPeak = pred.peakMgL >= drug.toxicityMgL;
 
-    this.drawerPanelEl.innerHTML = `
-      <div class="panel-header">
-        <h2 class="panel-title">Order / Switch Antimicrobial</h2>
-        <button id="btn-close-drawer" class="hud-btn" type="button">×</button>
-      </div>
-      <div class="drug-choice-list">
+    this.actionAreaEl.innerHTML = `
+      <div class="drug-list">
         ${ANTIBIOTIC_LIST.map(
           (d) => `
           <button
             type="button"
-            class="drug-choice ${d.id === this.selectedDrugId ? 'selected' : ''}"
+            class="drug-option ${d.id === this.selectedDrugId ? 'selected' : ''}"
             data-drug-id="${d.id}"
           >
             <div>
-              <div style="font-weight:600;font-size:12.5px;">${escapeHtml(d.name)}</div>
-              <div style="font-size:11px;color:var(--text-muted);">${escapeHtml(d.classLabel)}</div>
+              <div class="drug-option-name">${escapeHtml(d.name)}</div>
+              <div class="drug-option-desc">${escapeHtml(plainDrugRole(d.id))}</div>
             </div>
-            <span class="mono" style="font-size:11px;color:var(--signal-cyan);">${d.route}</span>
+            <span class="status-badge badge-info mono">${d.route}</span>
           </button>
         `,
         ).join('')}
       </div>
 
-      <div style="font-size:11px;color:var(--text-muted);" class="mono">DOSE (mg)</div>
-      <div class="chip-row">
-        ${drug.doseOptionsMg
-          .map(
-            (dose) => `
-          <button type="button" class="chip-btn ${dose === this.selectedDoseMg ? 'selected' : ''}" data-dose="${dose}">
-            ${dose} mg
-          </button>
-        `,
-          )
-          .join('')}
-      </div>
-
-      <div style="font-size:11px;color:var(--text-muted);" class="mono">INTERVAL</div>
-      <div class="chip-row">
-        ${drug.intervalOptionsH
-          .map(
-            (intH) => `
-          <button type="button" class="chip-btn ${intH === this.selectedIntervalH ? 'selected' : ''}" data-interval="${intH}">
-            q${intH}h
-          </button>
-        `,
-          )
-          .join('')}
-      </div>
-
-      <div class="audit-kv">
-        <div class="audit-cell">
-          <span class="k">EST. PEAK (TOX ${drug.toxicityMgL})</span>
-          <span class="v ${toxWarn ? 'vital-red' : 'vital-cyan'}">${pred.peakMgL.toFixed(1)} mg/L</span>
-        </div>
-        <div class="audit-cell">
-          <span class="k">EST. TROUGH (MPC ${drug.mpcMgL})</span>
-          <span class="v ${troughOk ? 'vital-green' : 'vital-amber'}">${pred.troughMgL.toFixed(2)} mg/L</span>
+      <div>
+        <div class="chip-group-label">Dose</div>
+        <div class="chip-row">
+          ${drug.doseOptionsMg
+            .map(
+              (dose) => `
+            <button type="button" class="chip-btn mono ${dose === this.selectedDoseMg ? 'selected' : ''}" data-dose="${dose}">
+              ${dose} mg
+            </button>
+          `,
+            )
+            .join('')}
         </div>
       </div>
 
-      <p style="font-size:11.5px;color:var(--text-secondary);margin:0 0 10px;">
-        ${escapeHtml(drug.teachingSummary)}
-      </p>
+      <div>
+        <div class="chip-group-label">Schedule</div>
+        <div class="chip-row">
+          ${drug.intervalOptionsH
+            .map(
+              (intH) => `
+            <button type="button" class="chip-btn mono ${intH === this.selectedIntervalH ? 'selected' : ''}" data-interval="${intH}">
+              Every ${intH}h
+            </button>
+          `,
+            )
+            .join('')}
+        </div>
+      </div>
 
-      <div style="display:flex;gap:8px;">
-        <button id="btn-apply-regimen" class="btn-primary" style="flex:1;padding:8px 12px;font-size:12.5px;" type="button">
-          Administer ${escapeHtml(drug.shortName)}
+      <div class="preview-metrics">
+        <div class="mini-box">
+          <span class="k">Predicted Peak (Limit ${drug.toxicityMgL})</span>
+          <span class="v mono" style="color:${highPeak ? 'var(--red-ink)' : 'var(--ink-primary)'};">${pred.peakMgL.toFixed(1)} mg/L</span>
+        </div>
+        <div class="mini-box">
+          <span class="k">Lowest Level (Safe ${drug.mpcMgL})</span>
+          <span class="v mono" style="color:${safeTrough ? 'var(--green-ink)' : 'var(--amber-ink)'};">${pred.troughMgL.toFixed(2)} mg/L</span>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:10px;">
+        <button id="btn-apply-regimen" class="btn-primary" type="button" style="flex:1;">
+          Give ${escapeHtml(drug.shortName)}
         </button>
         ${
           state.regimen
-            ? '<button id="btn-stop-regimen" class="btn-danger" style="padding:8px 10px;font-size:12px;" type="button">Stop</button>'
+            ? '<button id="btn-stop-regimen" class="btn-danger-outline" type="button" style="padding:10px 14px;">Stop</button>'
             : ''
         }
       </div>
     `;
 
-    this.drawerPanelEl.querySelector('#btn-close-drawer')?.addEventListener('click', () => {
-      this.onUserAction({ type: 'SET_DRAWER', drawer: 'none' });
-    });
-
-    this.drawerPanelEl.querySelectorAll<HTMLButtonElement>('[data-drug-id]').forEach((btn) => {
+    this.actionAreaEl.querySelectorAll<HTMLButtonElement>('[data-drug-id]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = btn.dataset.drugId as AntibioticId;
         this.selectedDrugId = id;
         this.selectedDoseMg = ANTIBIOTICS[id].defaultDoseMg;
         this.selectedIntervalH = ANTIBIOTICS[id].defaultIntervalH;
-        this.lastDrawerKey = '';
-        this.renderDrawer(state);
+        this.lastActionKey = '';
+        this.renderActionPanel(state, getStageEvaluation(state));
       });
     });
 
-    this.drawerPanelEl.querySelectorAll<HTMLButtonElement>('[data-dose]').forEach((btn) => {
+    this.actionAreaEl.querySelectorAll<HTMLButtonElement>('[data-dose]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.selectedDoseMg = Number(btn.dataset.dose);
-        this.lastDrawerKey = '';
-        this.renderDrawer(state);
+        this.lastActionKey = '';
+        this.renderActionPanel(state, getStageEvaluation(state));
       });
     });
 
-    this.drawerPanelEl.querySelectorAll<HTMLButtonElement>('[data-interval]').forEach((btn) => {
+    this.actionAreaEl.querySelectorAll<HTMLButtonElement>('[data-interval]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.selectedIntervalH = Number(btn.dataset.interval);
-        this.lastDrawerKey = '';
-        this.renderDrawer(state);
+        this.lastActionKey = '';
+        this.renderActionPanel(state, getStageEvaluation(state));
       });
     });
 
-    this.drawerPanelEl.querySelector('#btn-apply-regimen')?.addEventListener('click', () => {
+    this.actionAreaEl.querySelector('#btn-apply-regimen')?.addEventListener('click', () => {
       this.onUserAction({
         type: 'ORDER_ANTIBIOTIC',
         drugId: this.selectedDrugId,
@@ -875,145 +924,125 @@ export class ClinicalDashboardUI {
       });
     });
 
-    this.drawerPanelEl.querySelector('#btn-stop-regimen')?.addEventListener('click', () => {
+    this.actionAreaEl.querySelector('#btn-stop-regimen')?.addEventListener('click', () => {
       this.onUserAction({ type: 'STOP_ANTIBIOTIC' });
     });
   }
 
-  private renderLabsDrawer(state: SimulationState): void {
+  private renderLabsAction(state: SimulationState): void {
     const report = evaluateLabReport(state.lab, state.simTimeH);
-    this.drawerPanelEl.innerHTML = `
-      <div class="panel-header">
-        <h2 class="panel-title">Microbiology Lab &amp; AST Report</h2>
-        <button id="btn-close-drawer" class="hud-btn" type="button">×</button>
+    this.actionAreaEl.innerHTML = `
+      <div class="mini-box">
+        <span class="k">12-Hour Preliminary Clue (Gram Stain)</span>
+        <span class="v" style="font-size:13.5px;font-weight:500;">${escapeHtml(report.gramStainText)}</span>
       </div>
-      <div class="audit-cell" style="margin-bottom:8px;">
-        <span class="k">12h PRELIMINARY GRAM STAIN</span>
-        <span class="v" style="font-size:12px;font-weight:500;">${escapeHtml(report.gramStainText)}</span>
-      </div>
-      <div class="audit-cell" style="margin-bottom:8px;">
-        <span class="k">22h RAPID SPECIES ID</span>
-        <span class="v" style="font-size:12px;font-weight:500;">${escapeHtml(report.speciesIdText)}</span>
+      <div class="mini-box">
+        <span class="k">22-Hour Bacteria Name (Rapid ID)</span>
+        <span class="v" style="font-size:13.5px;font-weight:500;">${escapeHtml(report.speciesIdText)}</span>
       </div>
       ${
         report.astReady
           ? `
-          <table class="ast-table">
-            <thead>
-              <tr><th>Agent</th><th>MIC</th><th>AST</th></tr>
-            </thead>
-            <tbody>
-              ${report.astRows
-                .map(
-                  (r) => `
-                <tr>
-                  <td>${escapeHtml(r.drugName)}</td>
-                  <td class="mono">${r.micMgL}</td>
-                  <td><span class="ast-badge ast-${r.interpretation}">${r.interpretation}</span></td>
-                </tr>
-              `,
-                )
-                .join('')}
-            </tbody>
-          </table>
+          <div class="mini-box" style="background:var(--green-soft);border-color:var(--green-border);">
+            <span class="k" style="color:var(--green-ink);">34-Hour Full Sensitivity Report Ready</span>
+            <span class="v" style="font-size:13.5px;font-weight:500;color:var(--green-ink);">
+              Targeted IV Ceftriaxone and Oral Ciprofloxacin are both effective. Open "Lab &amp; Microscope" above for full MIC details.
+            </span>
+          </div>
         `
-          : `<p style="font-size:12px;color:var(--text-muted);margin:6px 0 10px;">Quantitative AST/MIC panel incubating (~${Math.ceil(report.astEtaH)}h left).</p>`
+          : `<div class="mini-box">
+              <span class="k">34-Hour Full Sensitivity Report</span>
+              <span class="v" style="font-size:13.5px;font-weight:500;color:var(--ink-secondary);">
+                ${report.culturesDrawn ? `Growing in lab (~${Math.ceil(report.astEtaH)}h remaining)` : 'Draw a blood sample first.'}
+              </span>
+            </div>`
       }
-      <div style="display:flex;gap:8px;margin-top:10px;">
-        <button id="btn-mark-labs-reviewed" class="btn-primary" style="flex:1;padding:8px 12px;font-size:12.5px;" type="button" ${
-          !report.gramStainReady ? 'disabled' : ''
-        }>
-          ${report.astReady ? 'Log AST / MIC Review' : 'Log Gram Stain Review'}
-        </button>
-      </div>
+      <button id="btn-review-labs" class="btn-primary" type="button" style="width:100%;" ${
+        !report.gramStainReady ? 'disabled' : ''
+      }>
+        ${report.astReady ? 'Confirm Lab Report &amp; Narrow Drug' : 'Confirm 12h Gram Stain Result'}
+      </button>
     `;
 
-    this.drawerPanelEl.querySelector('#btn-close-drawer')?.addEventListener('click', () => {
-      this.onUserAction({ type: 'SET_DRAWER', drawer: 'none' });
-    });
-    this.drawerPanelEl.querySelector('#btn-mark-labs-reviewed')?.addEventListener('click', () => {
+    this.actionAreaEl.querySelector('#btn-review-labs')?.addEventListener('click', () => {
       this.onUserAction({ type: 'REVIEW_LABS' });
     });
   }
 
-  private renderAuditDrawer(state: SimulationState): void {
+  private renderKidneyCheckAction(state: SimulationState): void {
     const audit = runPkPdAudit(state.regimen, state.pk.plasmaMgL, state.physiology.crCl);
-    this.drawerPanelEl.innerHTML = `
-      <div class="panel-header">
-        <h2 class="panel-title">PK/PD &amp; Renal Trough Audit</h2>
-        <button id="btn-close-drawer" class="hud-btn" type="button">×</button>
+    const readyForAudit = state.simTimeH >= LAB_TIMELINE_H.renalShiftStartH;
+    const drug = state.regimen ? ANTIBIOTICS[state.regimen.drugId] : null;
+    const tHalf = drug ? computeEffectiveHalfLife(drug, state.physiology.crCl) : 0;
+
+    this.actionAreaEl.innerHTML = `
+      <div class="preview-metrics">
+        <div class="mini-box">
+          <span class="k">Kidney Function (CrCl)</span>
+          <span class="v mono">${Math.round(state.physiology.crCl)} mL/min</span>
+        </div>
+        <div class="mini-box">
+          <span class="k">Drug Half-Life</span>
+          <span class="v mono">${tHalf.toFixed(1)} hours</span>
+        </div>
+        <div class="mini-box">
+          <span class="k">Steady Lowest Level</span>
+          <span class="v mono">${audit.estimatedTroughMgL.toFixed(2)} mg/L</span>
+        </div>
+        <div class="mini-box">
+          <span class="k">Toxicity Risk</span>
+          <span class="v" style="color:${audit.toxicityRisk === 'high' ? 'var(--red-ink)' : 'var(--green-ink)'};">${audit.toxicityRisk.toUpperCase()}</span>
+        </div>
       </div>
-      <div class="audit-kv">
-        <div class="audit-cell"><span class="k">CURRENT CrCl</span><span class="v vital-cyan">${Math.round(state.physiology.crCl)} mL/min</span></div>
-        <div class="audit-cell"><span class="k">EFFECTIVE t½</span><span class="v">${audit.halfLifeH.toFixed(1)} h</span></div>
-        <div class="audit-cell"><span class="k">STEADY PEAK</span><span class="v">${audit.estimatedPeakMgL.toFixed(1)} mg/L</span></div>
-        <div class="audit-cell"><span class="k">STEADY TROUGH</span><span class="v">${audit.estimatedTroughMgL.toFixed(2)} mg/L</span></div>
-        <div class="audit-cell"><span class="k">MSW ZONE</span><span class="v">${audit.mswZone.replace('_', ' ').toUpperCase()}</span></div>
-        <div class="audit-cell"><span class="k">TOXICITY RISK</span><span class="v ${audit.toxicityRisk === 'high' ? 'vital-red' : audit.toxicityRisk === 'moderate' ? 'vital-amber' : 'vital-green'}">${audit.toxicityRisk.toUpperCase()}</span></div>
-      </div>
-      <p style="font-size:12px;color:var(--text-secondary);margin:0 0 10px;">${escapeHtml(audit.recommendation)}</p>
-      <button id="btn-log-pkpd-audit" class="btn-primary" style="width:100%;padding:8px 12px;font-size:12.5px;" type="button">
-        Confirm &amp; Log PK/PD Renal Audit
+      <p style="margin:0;font-size:13.5px;color:var(--ink-secondary);line-height:1.55;">
+        ${escapeHtml(audit.recommendation)}
+      </p>
+      <button id="btn-run-kidney-audit" class="btn-primary" type="button" style="width:100%;" ${
+        !state.regimen ? 'disabled' : ''
+      }>
+        ${readyForAudit ? 'Confirm Kidney &amp; Dose Safety Check' : 'Run Early Dose Safety Check'}
       </button>
     `;
 
-    this.drawerPanelEl.querySelector('#btn-close-drawer')?.addEventListener('click', () => {
-      this.onUserAction({ type: 'SET_DRAWER', drawer: 'none' });
-    });
-    this.drawerPanelEl.querySelector('#btn-log-pkpd-audit')?.addEventListener('click', () => {
+    this.actionAreaEl.querySelector('#btn-run-kidney-audit')?.addEventListener('click', () => {
       this.onUserAction({ type: 'RUN_PKPD_AUDIT' });
     });
   }
 
-  private renderOralSwitchDrawer(state: SimulationState): void {
+  private renderOralSwitchAction(state: SimulationState): void {
     const p = state.physiology;
     const burden = getTotalBurden(state.population);
     const checks = [
-      { label: `Temp ≤ ${PHYSIOLOGY_CONFIG.poSwitchMaxTempC} °C (${p.tempC.toFixed(1)} °C)`, ok: p.tempC <= PHYSIOLOGY_CONFIG.poSwitchMaxTempC },
-      { label: `MAP ≥ ${PHYSIOLOGY_CONFIG.poSwitchMinMap} mmHg (${Math.round(p.map)})`, ok: p.map >= PHYSIOLOGY_CONFIG.poSwitchMinMap },
-      { label: `Lactate ≤ ${PHYSIOLOGY_CONFIG.poSwitchMaxLactate} mmol/L (${p.lactate.toFixed(1)})`, ok: p.lactate <= PHYSIOLOGY_CONFIG.poSwitchMaxLactate },
-      { label: `Burden ≤ 5.0×10³ (${burden < 1 ? '0' : burden.toExponential(1)})`, ok: burden <= PHYSIOLOGY_CONFIG.poSwitchMaxBurdenCfu },
+      { label: `Fever down (≤ ${PHYSIOLOGY_CONFIG.poSwitchMaxTempC} °C — now ${p.tempC.toFixed(1)} °C)`, ok: p.tempC <= PHYSIOLOGY_CONFIG.poSwitchMaxTempC },
+      { label: `Blood pressure stable (≥ ${PHYSIOLOGY_CONFIG.poSwitchMinMap} — now ${Math.round(p.map)})`, ok: p.map >= PHYSIOLOGY_CONFIG.poSwitchMinMap },
+      { label: `Lactate normal (≤ ${PHYSIOLOGY_CONFIG.poSwitchMaxLactate} — now ${p.lactate.toFixed(1)})`, ok: p.lactate <= PHYSIOLOGY_CONFIG.poSwitchMaxLactate },
+      { label: `Bacteria controlled (now ${burden < 1 ? '0' : burden.toExponential(1)})`, ok: burden <= PHYSIOLOGY_CONFIG.poSwitchMaxBurdenCfu },
     ];
-    const allStable = checks.every((c) => c.ok);
 
-    this.drawerPanelEl.innerHTML = `
-      <div class="panel-header">
-        <h2 class="panel-title">IV → PO Step-Down &amp; Lock</h2>
-        <button id="btn-close-drawer" class="hud-btn" type="button">×</button>
-      </div>
-      <div class="subtask-list">
+    this.actionAreaEl.innerHTML = `
+      <div class="check-list">
         ${checks
           .map(
             (c) => `
-          <div class="subtask-row ${c.ok ? 'done' : ''}">
+          <div class="check-row ${c.ok ? 'ok' : ''}">
             <span>${c.ok ? '☑' : '☐'}</span>
-            <span class="mono" style="font-size:11.5px;">${escapeHtml(c.label)}</span>
+            <span>${escapeHtml(c.label)}</span>
           </div>
         `,
           )
           .join('')}
       </div>
-      <p style="font-size:11.5px;color:var(--text-secondary);margin:0 0 10px;">
-        Current CrCl is <strong>${Math.round(p.crCl)} mL/min</strong>. Renally adjusted oral step-down: <strong>Ciprofloxacin 250 mg PO q12h</strong>.
-      </p>
-      <div style="display:flex;flex-direction:column;gap:8px;">
-        <button id="btn-prescribe-cipro-po" class="btn-primary" style="padding:8px 12px;font-size:12.5px;" type="button" ${
-          !allStable && !state.flags.switchedToPo ? '' : ''
-        }>
-          ${state.flags.switchedToPo ? '✓ Ciprofloxacin 250 mg PO Active' : 'Switch to Ciprofloxacin 250 mg PO q12h'}
-        </button>
-        <button id="btn-lock-discharge" class="btn-secondary" style="padding:8px 12px;font-size:12.5px;" type="button" ${
-          !state.flags.switchedToPo ? 'disabled' : ''
-        }>
-          Lock 7-Day Stewardship Discharge Plan
-        </button>
-      </div>
+      <button id="btn-switch-po" class="btn-primary" type="button" style="width:100%;">
+        ${state.flags.switchedToPo ? '✓ Oral Ciprofloxacin Active' : 'Switch to Oral Pill (Cipro 250 mg q12h)'}
+      </button>
+      <button id="btn-lock-plan" class="btn-secondary" type="button" style="width:100%;" ${
+        !state.flags.switchedToPo ? 'disabled' : ''
+      }>
+        Lock 7-Day Plan &amp; Finish Case
+      </button>
     `;
 
-    this.drawerPanelEl.querySelector('#btn-close-drawer')?.addEventListener('click', () => {
-      this.onUserAction({ type: 'SET_DRAWER', drawer: 'none' });
-    });
-    this.drawerPanelEl.querySelector('#btn-prescribe-cipro-po')?.addEventListener('click', () => {
+    this.actionAreaEl.querySelector('#btn-switch-po')?.addEventListener('click', () => {
       this.onUserAction({
         type: 'ORDER_ANTIBIOTIC',
         drugId: 'ciprofloxacin',
@@ -1021,28 +1050,29 @@ export class ClinicalDashboardUI {
         intervalH: 12,
       });
     });
-    this.drawerPanelEl.querySelector('#btn-lock-discharge')?.addEventListener('click', () => {
+
+    this.actionAreaEl.querySelector('#btn-lock-plan')?.addEventListener('click', () => {
       this.onUserAction({ type: 'LOCK_DISCHARGE_PLAN' });
     });
   }
 
-  private renderMicroAstBox(state: SimulationState): void {
+  private renderLabTable(state: SimulationState): void {
     const report = evaluateLabReport(state.lab, state.simTimeH);
-    this.microAstBoxEl.innerHTML = `
-      <div class="audit-cell" style="margin-bottom:8px;">
-        <span class="k">BLOOD CULTURE GRAM STAIN (12h)</span>
-        <span class="v" style="font-size:12.5px;font-weight:500;">${escapeHtml(report.gramStainText)}</span>
+    this.labTableBoxEl.innerHTML = `
+      <div class="mini-box" style="margin-bottom:10px;">
+        <span class="k">12-Hour Gram Stain</span>
+        <span class="v" style="font-size:13.5px;font-weight:500;">${escapeHtml(report.gramStainText)}</span>
       </div>
-      <div class="audit-cell" style="margin-bottom:10px;">
-        <span class="k">MALDI-TOF SPECIES IDENTIFICATION (22h)</span>
-        <span class="v" style="font-size:12.5px;font-weight:500;">${escapeHtml(report.speciesIdText)}</span>
+      <div class="mini-box" style="margin-bottom:12px;">
+        <span class="k">22-Hour Species Identification</span>
+        <span class="v" style="font-size:13.5px;font-weight:500;">${escapeHtml(report.speciesIdText)}</span>
       </div>
       ${
         report.astReady
           ? `
           <table class="ast-table">
             <thead>
-              <tr><th>Antimicrobial</th><th>Route</th><th>MIC</th><th>MPC</th><th>AST</th><th>Stewardship Note</th></tr>
+              <tr><th>Antibiotic</th><th>Route</th><th>Min / Safe</th><th>Result</th></tr>
             </thead>
             <tbody>
               ${report.astRows
@@ -1051,10 +1081,10 @@ export class ClinicalDashboardUI {
                 <tr>
                   <td><strong>${escapeHtml(r.drugName)}</strong></td>
                   <td class="mono">${r.route}</td>
-                  <td class="mono">${r.micMgL}</td>
-                  <td class="mono">${r.mpcMgL}</td>
-                  <td><span class="ast-badge ast-${r.interpretation}">${r.interpretation}</span></td>
-                  <td style="color:var(--text-secondary);font-size:11.5px;">${escapeHtml(r.note)}</td>
+                  <td class="mono">${r.micMgL} / ${r.mpcMgL}</td>
+                  <td><span class="ast-tag ast-${r.interpretation}">${
+                    r.interpretation === 'S' ? 'Effective' : r.interpretation === 'R' ? 'Resistant' : 'Partial'
+                  }</span></td>
                 </tr>
               `,
                 )
@@ -1062,117 +1092,50 @@ export class ClinicalDashboardUI {
             </tbody>
           </table>
         `
-          : `<p style="font-size:12.5px;color:var(--text-muted);">
+          : `<p style="font-size:14px;color:var(--ink-muted);margin:8px 0 0;">
               ${
                 report.culturesDrawn
-                  ? `Quantitative AST / MIC broth microdilution in progress (~${Math.ceil(report.astEtaH)}h remaining).`
-                  : 'No blood cultures submitted yet. Press 1 (Blood Cultures) to start incubation.'
+                  ? `Sensitivity testing in progress (~${Math.ceil(report.astEtaH)} hours remaining).`
+                  : 'Draw a blood sample in Step 1 to start microbiology lab testing.'
               }
             </p>`
       }
     `;
   }
 
-  private renderToolbar(state: SimulationState, speedLabel: string): void {
-    const tools = evaluateToolAvailability(
-      state.simTimeH,
-      state.lab,
-      state.regimen,
-      state.population,
-      state.physiology,
-      state.flags,
-      speedLabel,
-      state.activeView,
-    );
-
-    this.toolbarEl.innerHTML = tools
-      .map((t) => {
-        const isActive =
-          (t.id === 'order_abx' && state.activeDrawer === 'order_abx') ||
-          (t.id === 'labs' && state.activeDrawer === 'labs') ||
-          (t.id === 'pkpd_audit' && state.activeDrawer === 'pkpd_audit') ||
-          (t.id === 'oral_switch' && state.activeDrawer === 'oral_switch') ||
-          (t.id === 'toggle_view' && state.activeView === 'micro');
-
-        const titleAttr = t.lockReason ?? `${t.label} (Key ${t.key})`;
-        return `
-          <button
-            id="tool-${t.id}"
-            type="button"
-            class="tool-btn ${isActive ? 'active' : ''}"
-            data-tool-id="${t.id}"
-            title="${escapeHtml(titleAttr)}"
-            ${!t.unlocked ? 'disabled' : ''}
-          >
-            <div class="tool-btn-top">
-              <span class="tool-key">${t.key}</span>
-              ${t.badge ? `<span class="tool-badge">${escapeHtml(t.badge)}</span>` : ''}
-            </div>
-            <span class="tool-label">${escapeHtml(t.label)}</span>
-          </button>
-        `;
-      })
-      .join('');
-
-    this.toolbarEl.querySelectorAll<HTMLButtonElement>('[data-tool-id]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.triggerTool(btn.dataset.toolId as ToolId);
-      });
-    });
-  }
-
-  triggerTool(toolId: ToolId): void {
-    switch (toolId) {
-      case 'cultures':
-        this.onUserAction({ type: 'DRAW_CULTURES' });
-        break;
-      case 'order_abx':
-        this.onUserAction({ type: 'SET_DRAWER', drawer: 'order_abx' });
-        break;
-      case 'labs':
-        this.onUserAction({ type: 'SET_DRAWER', drawer: 'labs' });
-        break;
-      case 'pkpd_audit':
-        this.onUserAction({ type: 'SET_DRAWER', drawer: 'pkpd_audit' });
-        break;
-      case 'oral_switch':
-        this.onUserAction({ type: 'SET_DRAWER', drawer: 'oral_switch' });
-        break;
-      case 'speed':
-        this.onUserAction({ type: 'CYCLE_SPEED' });
-        break;
-      case 'toggle_view':
-        this.onUserAction({ type: 'TOGGLE_VIEW' });
-        break;
-    }
-  }
-
   private renderDebrief(state: SimulationState): void {
     const debrief = getDebriefResult(state);
-    const gradeClass = debrief.grade.startsWith('Needs') ? 'grade-Needs' : `grade-${debrief.grade}`;
+    const badgeCls =
+      debrief.grade === 'Excellent'
+        ? 'badge-ok'
+        : debrief.grade === 'Good'
+          ? 'badge-info'
+          : debrief.grade === 'Acceptable'
+            ? 'badge-warn'
+            : 'badge-danger';
     const card = this.q('#debrief-card');
 
     card.innerHTML = `
       <div class="debrief-head">
         <div>
-          <div class="start-kicker">Clinical Stewardship Debrief · ${state.simTimeH.toFixed(1)}h simulated</div>
-          <h2 style="margin:2px 0 6px;font-size:22px;">${escapeHtml(debrief.headline)}</h2>
-          <span class="grade-tag ${gradeClass}">${escapeHtml(debrief.grade)}</span>
+          <div class="start-kicker">Simulation Scorecard · ${state.simTimeH.toFixed(1)} hours simulated</div>
+          <h2 style="margin:4px 0 10px;font-size:22px;line-height:1.35;">${escapeHtml(debrief.headline)}</h2>
+          <span class="status-badge ${badgeCls}" style="font-size:13px;padding:5px 12px;">${escapeHtml(debrief.grade)}</span>
         </div>
-        <div class="score-circle">
+        <div class="score-display mono">
           <span class="score-num">${debrief.score}</span>
-          <span style="color:var(--text-muted);font-size:14px;">/ 100</span>
+          <span style="color:var(--ink-muted);font-size:16px;">/ 100</span>
         </div>
       </div>
 
-      <div class="debrief-items">
+      <div class="debrief-list">
         ${debrief.items
           .map(
             (item) => `
-          <div class="debrief-row ${item.status}">
-            <div class="debrief-row-top">
-              <span class="debrief-row-title">${escapeHtml(item.label)}</span>
-              <span class="debrief-row-val">${escapeHtml(item.value)} · ${item.points}/${item.maxPoints}</span>
+          <div class="debrief-item ${item.status}">
+            <div class="debrief-item-top">
+              <span class="debrief-item-title">${escapeHtml(item.label)}</span>
+              <span class="debrief-item-val mono">${escapeHtml(item.value)} · ${item.points}/${item.maxPoints}</span>
             </div>
             <p class="debrief-teaching">${escapeHtml(item.teachingPoint)}</p>
           </div>
@@ -1183,8 +1146,8 @@ export class ClinicalDashboardUI {
 
       <div class="start-actions">
         <button id="btn-debrief-explore" class="btn-secondary" type="button">Keep Exploring</button>
-        <button id="btn-debrief-new" class="btn-primary" type="button">New Case</button>
-        <button id="btn-debrief-demo" class="btn-secondary" type="button">Run Autopilot Demo</button>
+        <button id="btn-debrief-new" class="btn-primary" type="button">Start New Case</button>
+        <button id="btn-debrief-demo" class="btn-soft" type="button">Watch Autopilot Demo</button>
       </div>
     `;
 
@@ -1192,9 +1155,11 @@ export class ClinicalDashboardUI {
       this.onUserAction({ type: 'KEEP_EXPLORING' });
     });
     card.querySelector('#btn-debrief-new')?.addEventListener('click', () => {
+      this.actionTab = 'auto';
       this.onUserAction({ type: 'RESET_CASE', demoMode: false, autoStart: true });
     });
     card.querySelector('#btn-debrief-demo')?.addEventListener('click', () => {
+      this.actionTab = 'auto';
       this.onUserAction({ type: 'RESET_CASE', demoMode: true, autoStart: true });
     });
   }
