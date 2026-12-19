@@ -40,6 +40,7 @@ import {
 export type ViewMode = 'icu' | 'micro' | 'about';
 export type FeedbackTone = 'info' | 'ok' | 'warn' | 'danger';
 export type DrawerPanel = 'none' | 'order_abx' | 'labs' | 'pkpd_audit' | 'oral_switch';
+export type CaseEndReason = 'none' | 'completed_all_steps' | 'time_limit' | 'septic_shock' | 'manual_end';
 
 export interface LabAlertPopup {
   readonly id: number;
@@ -85,6 +86,7 @@ export interface MetricsTracker {
   readonly treatedHours: number;
   readonly mswHours: number;
   readonly toxicityHours: number;
+  readonly severeShockHours: number;
   readonly peakResistantCfu: number;
   readonly minCrCl: number;
   readonly alarmTriggeredCount: number;
@@ -103,6 +105,7 @@ export interface SimulationState {
   readonly soundEnabled: boolean;
   readonly helpOpen: boolean;
   readonly caseEnded: boolean;
+  readonly endReason: CaseEndReason;
   readonly debriefOpen: boolean;
   readonly simTimeH: number;
   readonly lastSampledH: number;
@@ -157,6 +160,7 @@ function createInitialMetrics(pop: PopulationState, phys: PhysiologyState): Metr
     treatedHours: 0,
     mswHours: 0,
     toxicityHours: 0,
+    severeShockHours: 0,
     peakResistantCfu: pop.resistant,
     minCrCl: phys.crCl,
     alarmTriggeredCount: 0,
@@ -206,6 +210,7 @@ export function createInitialState(): SimulationState {
     soundEnabled: false,
     helpOpen: false,
     caseEnded: false,
+    endReason: 'none',
     debriefOpen: false,
     simTimeH: 0,
     lastSampledH: 0,
@@ -334,7 +339,9 @@ function syncStages(prev: SimulationState, next: SimulationState): SimulationSta
   if (nextEval.allCompleted && !prevEval.allCompleted && !result.caseEnded) {
     result = {
       ...result,
+      labAlert: null,
       caseEnded: true,
+      endReason: 'completed_all_steps',
       debriefOpen: true,
       paused: true,
     };
@@ -663,6 +670,7 @@ export function applyAction(state: SimulationState, action: SimAction): Simulati
         ...state,
         labAlert: null,
         caseEnded: true,
+        endReason: state.caseEnded ? state.endReason : 'manual_end',
         debriefOpen: true,
         paused: true,
         demoMode: false,
@@ -727,6 +735,8 @@ export function stepSimulation(state: SimulationState, totalDtH: number): Simula
     const treatedInc = regimen ? dt : 0;
     const mswInc = zone === 'msw' ? dt : 0;
     const toxInc = zone === 'toxic' ? dt : 0;
+    const inCriticalShock = physiology.map < 50 && physiology.lactate > 5.8;
+    const severeShockHours = inCriticalShock ? metrics.severeShockHours + dt : 0;
     const newAlarm = physiology.alarmActive && !metrics.wasAlarmActive;
 
     metrics = {
@@ -734,6 +744,7 @@ export function stepSimulation(state: SimulationState, totalDtH: number): Simula
       treatedHours: metrics.treatedHours + treatedInc,
       mswHours: metrics.mswHours + mswInc,
       toxicityHours: metrics.toxicityHours + toxInc,
+      severeShockHours,
       peakResistantCfu: Math.max(metrics.peakResistantCfu, population.resistant),
       minCrCl: Math.min(metrics.minCrCl, physiology.crCl),
       alarmTriggeredCount: metrics.alarmTriggeredCount + (newAlarm ? 1 : 0),
@@ -805,9 +816,22 @@ export function stepSimulation(state: SimulationState, totalDtH: number): Simula
     }
 
     remaining -= dt;
+
+    if (severeShockHours >= 24 && !state.caseEnded) {
+      break;
+    }
   }
 
-  const reachedEnd = simTimeH >= SIMULATION_CONFIG.totalDurationH - 1e-4;
+  const reachedTimeLimit = simTimeH >= SIMULATION_CONFIG.totalDurationH - 1e-4;
+  const criticalShockEnd = metrics.severeShockHours >= 24;
+  const newlyEnded = !state.caseEnded && (reachedTimeLimit || criticalShockEnd);
+  const nextEndReason: CaseEndReason = state.caseEnded
+    ? state.endReason
+    : criticalShockEnd
+      ? 'septic_shock'
+      : reachedTimeLimit
+        ? 'time_limit'
+        : 'none';
 
   const next: SimulationState = {
     ...state,
@@ -817,14 +841,15 @@ export function stepSimulation(state: SimulationState, totalDtH: number): Simula
     pk,
     population,
     physiology,
-    labAlert,
+    labAlert: newlyEnded ? null : labAlert,
     nextLabAlertId,
     metrics,
     history,
     events: events.slice(-28),
-    caseEnded: state.caseEnded || reachedEnd,
-    debriefOpen: state.debriefOpen || (reachedEnd && !state.caseEnded),
-    paused: state.paused || (reachedEnd && !state.caseEnded),
+    caseEnded: state.caseEnded || newlyEnded,
+    endReason: nextEndReason,
+    debriefOpen: state.debriefOpen || newlyEnded,
+    paused: state.paused || newlyEnded,
   };
 
   return syncStages(state, next);

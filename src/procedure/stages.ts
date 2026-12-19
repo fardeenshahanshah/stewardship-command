@@ -90,7 +90,7 @@ export function createInitialStageFlags(): StageFlags {
 
 /**
  * Pure evaluation of all 6 clinical stewardship stages, latching completion times,
- * progress percentage, and calm contextual mentor hints.
+ * progress percentage, and plain-English coach guidance (no outdated shortcut keys).
  */
 export function evaluateStages(input: StageEvaluationInput): StageEvaluationResult {
   const { simTimeH, lab, regimen, pk, population, physiology, flags } = input;
@@ -100,65 +100,65 @@ export function evaluateStages(input: StageEvaluationInput): StageEvaluationResu
   const stableForPo = isStableForOralSwitch(physiology, population);
 
   const stage1Tasks: SubTask[] = [
-    { id: 's1_cultures', label: 'Draw 2 sets of blood cultures', done: flags.culturesDrawn },
+    { id: 's1_cultures', label: 'Take a blood sample before starting antibiotics', done: flags.culturesDrawn },
   ];
   const stage2Tasks: SubTask[] = [
     {
       id: 's2_empiric',
-      label: 'Start active IV Gram-negative empiric therapy',
+      label: 'Start an effective IV antibiotic right away',
       done: flags.empiricStarted,
     },
   ];
   const stage3Tasks: SubTask[] = [
     {
       id: 's3_wait_gram',
-      label: 'Await 12h preliminary Gram stain',
+      label: 'Wait for the 12-hour preliminary lab clue (Gram stain)',
       done: report.gramStainReady || flags.gramStainReviewed,
     },
     {
       id: 's3_review_gram',
-      label: 'Review Gram stain in Lab / AST Viewer',
+      label: 'Confirm the 12-hour Gram stain result',
       done: flags.gramStainReviewed,
     },
   ];
   const stage4Tasks: SubTask[] = [
     {
       id: 's4_review_ast',
-      label: 'Review 34h quantitative AST / MIC report',
+      label: 'Review the 34-hour sensitivity report',
       done: flags.astReviewed,
     },
     {
       id: 's4_deescalate',
-      label: 'De-escalate to targeted IV Ceftriaxone',
+      label: 'Switch to targeted IV Ceftriaxone to protect gut flora',
       done: flags.deescalatedToTargetedIv,
     },
   ];
   const stage5Tasks: SubTask[] = [
     {
       id: 's5_renal_shift',
-      label: 'Monitor sepsis-associated AKI dip (≥52h)',
+      label: 'Watch for the Day 3 kidney dip (Hour 52+)',
       done: simTimeH >= LAB_TIMELINE_H.renalShiftStartH || flags.renalAuditCompleted,
     },
     {
       id: 's5_audit',
-      label: 'Run PK/PD & Renal Audit with safe regimen',
+      label: 'Run a Kidney & Dose Safety Check',
       done: flags.renalAuditCompleted && flags.renalDosingVerified,
     },
   ];
   const stage6Tasks: SubTask[] = [
     {
       id: 's6_stable',
-      label: 'Reach clinical stability (afebrile, MAP ≥ 68, lactate ≤ 2.0)',
+      label: 'Wait for fever, blood pressure, and bacteria to stabilize',
       done: stableForPo || flags.switchedToPo,
     },
     {
       id: 's6_po',
-      label: 'Step down to renally adjusted PO Ciprofloxacin',
+      label: 'Switch from IV to oral Ciprofloxacin pills',
       done: flags.switchedToPo,
     },
     {
       id: 's6_lock',
-      label: 'Lock 7-day stewardship discharge plan',
+      label: 'Lock the 7-day finish plan to complete the case',
       done: flags.dischargePlanLocked,
     },
   ];
@@ -173,56 +173,56 @@ export function evaluateStages(input: StageEvaluationInput): StageEvaluationResu
   }> = [
     {
       id: 1,
-      title: '1. Cultures & Sepsis Triage',
-      shortTitle: 'Blood Cultures',
-      goal: 'Obtain 2 sets of peripheral blood cultures before initiating antimicrobials.',
+      title: 'Step 1: Take Blood Samples First',
+      shortTitle: 'Blood Sample',
+      goal: 'Draw blood cultures before giving the first antibiotic so the lab can identify the exact bacteria.',
       whyNote:
-        'Drawing blood cultures prior to the first antibiotic dose preserves diagnostic sensitivity so you can safely de-escalate 36–48 hours later.',
+        'If antibiotics enter the bloodstream before blood is drawn, they can hide the bacteria from lab tests—making it much harder to safely switch to a gentler targeted antibiotic later.',
       subTasks: stage1Tasks,
     },
     {
       id: 2,
-      title: '2. Empiric Broad-Spectrum Therapy',
-      shortTitle: 'Empiric IV Abx',
-      goal: 'Start timely IV Gram-negative coverage (e.g., Pip-Tazo 4500 mg q6h) to halt sepsis.',
+      title: 'Step 2: Start Broad IV Treatment',
+      shortTitle: 'Start IV Drug',
+      goal: 'Start an effective IV antibiotic (such as Piperacillin-Tazobactam 4500 mg every 6h) to quickly stop sepsis.',
       whyNote:
-        'In septic hypotension, delaying active therapy raises mortality. Piperacillin-tazobactam covers likely Gram-negative uropathogens while sparing reserve carbapenems.',
+        'In a severe infection with low blood pressure, waiting for lab results can let the patient slip into septic shock. Starting a broad IV drug stabilizes the patient while sparing ultra-broad reserve drugs like Meropenem.',
       subTasks: stage2Tasks,
     },
     {
       id: 3,
-      title: '3. Gram Stain & Rapid ID Review',
-      shortTitle: 'Gram Stain Review',
-      goal: 'Inspect the 12h Gram stain once positive and confirm active Gram-negative coverage.',
+      title: 'Step 3: Check the 12-Hour Lab Clue',
+      shortTitle: '12h Lab Clue',
+      goal: 'Wait for the 12-hour preliminary Gram stain and confirm your antibiotic matches the bacteria.',
       whyNote:
-        'Early Gram-stain review catches spectrum mismatches immediately (such as unnecessary Gram-positive Vancomycin) before nephrotoxicity accumulates.',
+        'The early Gram stain quickly confirms whether the infection is Gram-negative (like E. coli) or Gram-positive—helping catch wrong antibiotics (like Vancomycin) before they harm the kidneys.',
       subTasks: stage3Tasks,
     },
     {
       id: 4,
-      title: '4. AST-Guided De-escalation',
-      shortTitle: 'Targeted De-escalation',
-      goal: 'Review the 34h AST/MIC panel and narrow from broad-spectrum IV to Ceftriaxone.',
+      title: 'Step 4: Narrow to a Targeted Drug',
+      shortTitle: 'Targeted Drug',
+      goal: 'Review the 34-hour sensitivity report, then switch from broad IV therapy to targeted IV Ceftriaxone.',
       whyNote:
-        'Once ESBL-negative pan-susceptible E. coli is confirmed, narrowing to Ceftriaxone preserves gut microbiome diversity, lowers C. difficile risk, and reduces collateral resistance pressure.',
+        'Once the lab confirms E. coli is easy to treat, switching from a wide-net drug to targeted Ceftriaxone clears the remaining bacteria while protecting healthy gut flora and lowering C. diff risk.',
       subTasks: stage4Tasks,
     },
     {
       id: 5,
-      title: '5. Renal Shift & PK/PD Audit',
-      shortTitle: 'Renal PK/PD Audit',
-      goal: 'Assess CrCl drop around hour 52 using the PK/PD Audit tool and keep troughs above MPC without toxicity.',
+      title: 'Step 5: Day 3 Kidney & Dose Check',
+      shortTitle: 'Kidney Check',
+      goal: 'Around Hour 52, kidney filtration dips temporarily—run a Kidney & Dose Safety Check to confirm your dose is safe.',
       whyNote:
-        'Sepsis-associated acute kidney injury alters drug clearance. Auditing steady-state peaks/troughs prevents both toxicity and sub-MPC mutant selection.',
+        'Severe infections often cause temporary kidney stress. Checking how fast your drug clears prevents both toxic build-up and weak troughs that could breed superbugs.',
       subTasks: stage5Tasks,
     },
     {
       id: 6,
-      title: '6. IV-to-PO Step-Down & Duration Lock',
-      shortTitle: 'IV → PO & Lock',
-      goal: 'Once clinically stable, transition to renally adjusted oral Ciprofloxacin and lock a 7-day duration.',
+      title: 'Step 6: Oral Pill & Finish Case',
+      shortTitle: 'Oral Pill & End',
+      goal: 'Once fever and blood pressure stabilize, switch to oral Ciprofloxacin and lock a 7-day plan to finish the simulation.',
       whyNote:
-        'Early IV-to-PO conversion in stabilized patients reduces catheter-related complications and ICU length of stay while maintaining high tissue exposure.',
+        'Switching stabilized patients from IV drips to effective oral pills with a clear end date reduces IV line risks, shortens hospital stays, and finishes the case cleanly.',
       subTasks: stage6Tasks,
     },
   ];
@@ -246,7 +246,6 @@ export function evaluateStages(input: StageEvaluationInput): StageEvaluationResu
   });
 
   const currentStageId: StageId = stages.find((s) => !s.completed)?.id ?? 6;
-
   const allCompleted = completedCount === 6;
   const totalSubTasks = stages.reduce((acc, s) => acc + s.subTasks.length, 0);
   const doneSubTasks = stages.reduce(
@@ -255,54 +254,53 @@ export function evaluateStages(input: StageEvaluationInput): StageEvaluationResu
   );
   const progressPercent = Math.round((doneSubTasks / Math.max(1, totalSubTasks)) * 100);
 
-  // Calm, situation-specific mentor hint
-  let mentorHint = 'All 6 stewardship stages complete. Open the Scorecard to review your clinical score.';
+  let mentorHint = 'All 6 steps complete! Open the Final Report Card below to review your score.';
   if (!allCompleted) {
     if (activeDrug && !activeDrug.activeAgainstPathogen) {
       mentorHint =
-        `${activeDrug.shortName} does not cover Gram-negative E. coli and stresses the kidneys. Open Order Abx (2) and switch to an active Gram-negative agent.`;
+        `${activeDrug.shortName} does not work against E. coli and stresses the kidneys. Click the "Drugs" tab below and switch to an active Gram-negative antibiotic.`;
     } else if (audit.mswZone === 'msw' && activeDrug) {
       mentorHint =
-        `Plasma concentration is inside the Mutant Selection Window (MIC–MPC). Check PK/PD Audit (4) or strengthen dosing to prevent resistant mutant amplification.`;
+        `Blood drug level is inside the amber Superbug Danger Zone. Open the "Drugs" tab below to use a stronger dose or shorter schedule.`;
     } else if (audit.toxicityRisk === 'high' && activeDrug) {
       mentorHint =
-        `Predicted ${activeDrug.shortName} exposure exceeds the safety margin at CrCl ${Math.round(physiology.crCl)} mL/min. Adjust dose or switch to Ceftriaxone.`;
+        `${activeDrug.shortName} levels are approaching the red safety limit at kidney function ${Math.round(physiology.crCl)} mL/min. Lower the dose or switch to Ceftriaxone.`;
     } else {
       switch (currentStageId) {
         case 1:
           mentorHint =
-            'Press 1 (Blood Cultures) first to sample 2 sets of peripheral cultures before ordering antibiotics.';
+            'Click "Draw Blood Sample (Cultures)" below first so the microbiology lab can identify the bacteria.';
           break;
         case 2:
           mentorHint =
-            'Press 2 (Order Abx) and start empiric IV Piperacillin-Tazobactam 4500 mg q6h to rapidly suppress bacterial burden.';
+            'Select Piperacillin-Tazobactam (4500 mg every 6h) below and click "Give Pip-Tazo" to start stabilizing the patient.';
           break;
         case 3:
           mentorHint = report.gramStainReady
-            ? 'Preliminary Gram stain is ready! Press 3 (Lab / AST Viewer) to inspect the result.'
-            : `Cultures are incubating (${Math.ceil(report.gramStainEtaH)}h until Gram stain). Use speed 2×/4× (6) while monitoring ICU vitals.`;
+            ? 'Your 12-hour lab clue is ready! Click "Confirm 12h Gram Stain Result" below (or click the lab pop-up).'
+            : `Lab sample is growing (~${Math.ceil(report.gramStainEtaH)}h until the 12-hour result). You can click Speed in the top bar to fast-forward.`;
           break;
         case 4:
           mentorHint = report.astReady
             ? flags.astReviewed
-              ? 'AST confirms pan-susceptible E. coli. Press 2 (Order Abx) and de-escalate to targeted IV Ceftriaxone 1000 mg q24h.'
-              : 'Full AST/MIC panel is ready! Press 3 (Lab / AST Viewer) or Tab (Microbiology View) to review susceptibilities.'
-            : `Awaiting quantitative AST/MIC report (~${Math.ceil(report.astEtaH)}h remaining). Watch susceptible bacteria clear while persisters lag behind.`;
+              ? 'Lab sensitivity confirmed! Select Ceftriaxone (1000 mg every 24h) below and click "Give Ceftriaxone" to protect gut flora.'
+              : 'The 34-hour full sensitivity report is ready! Click "Confirm Lab Report & Narrow Drug" below to move straight to drug selection.'
+            : `Waiting for the 34-hour sensitivity report (~${Math.ceil(report.astEtaH)}h left). Watch normal bacteria drop while hiding bacteria clear more slowly.`;
           break;
         case 5:
           mentorHint =
             simTimeH >= LAB_TIMELINE_H.renalShiftStartH
-              ? 'Sepsis-associated AKI has lowered CrCl. Press 4 (PK/PD Audit) to verify trough > MPC and renal dosing safety.'
-              : `Continue targeted therapy until the Day 3 renal check (hour ${LAB_TIMELINE_H.renalShiftStartH}; ~${Math.ceil(LAB_TIMELINE_H.renalShiftStartH - simTimeH)}h away).`;
+              ? 'Day 3 kidney filtration dipped slightly. Click "Confirm Kidney & Dose Safety Check" below to verify your regimen is safe.'
+              : `Keep running targeted therapy until the Day 3 kidney check at Hour ${LAB_TIMELINE_H.renalShiftStartH} (~${Math.ceil(LAB_TIMELINE_H.renalShiftStartH - simTimeH)}h away).`;
           break;
         case 6:
           if (!flags.switchedToPo) {
             mentorHint = stableForPo
-              ? 'Patient meets clinical stability criteria! Press 5 (IV → PO Step-Down) to transition to renally adjusted oral Ciprofloxacin.'
-              : 'Waiting for fever (<37.6 °C), MAP (≥68), lactate (≤2.0), and bacterial burden (<5×10³) to stabilize before oral step-down.';
+              ? 'The patient is stable! Click "Switch to Oral Pill" below to transition to Ciprofloxacin.'
+              : 'Waiting for fever (<37.6 °C), blood pressure (≥68), lactate (≤2.0), and bacteria count to stabilize before switching to oral pills.';
           } else {
             mentorHint =
-              'Oral step-down active. Open IV → PO Step-Down (5) and click "Lock 7-Day Discharge Plan" to finish the case.';
+              'Oral pills are active! Click "Lock 7-Day Plan & Finish Case" below to complete the simulation and open your Report Card.';
           }
           break;
       }
@@ -321,7 +319,7 @@ export function evaluateStages(input: StageEvaluationInput): StageEvaluationResu
 }
 
 /**
- * Pure computation of toolbar 1–7 availability, badges, and lock explanations.
+ * Pure computation of tool availability (kept for stage-gating unit tests and accessibility).
  */
 export function evaluateToolAvailability(
   simTimeH: number,
@@ -331,7 +329,7 @@ export function evaluateToolAvailability(
   physiology: PhysiologyState,
   flags: StageFlags,
   speedLabel: string,
-  activeView: 'icu' | 'micro',
+  activeView: 'icu' | 'micro' | 'about',
 ): readonly ToolAvailability[] {
   const report = evaluateLabReport(lab, simTimeH);
   const stableForPo = isStableForOralSwitch(physiology, population);
@@ -368,7 +366,7 @@ export function evaluateToolAvailability(
       key: '3',
       label: 'Lab / AST Viewer',
       unlocked: flags.culturesDrawn,
-      lockReason: flags.culturesDrawn ? null : 'Draw blood cultures (1) first to generate microbiology lab tracking.',
+      lockReason: flags.culturesDrawn ? null : 'Draw a blood sample first to start lab tracking.',
       badge: labBadge,
     },
     {
@@ -376,7 +374,7 @@ export function evaluateToolAvailability(
       key: '4',
       label: 'PK/PD Audit',
       unlocked: auditUnlocked,
-      lockReason: auditUnlocked ? null : 'Start an antimicrobial regimen (2) before running a PK/PD & renal trough audit.',
+      lockReason: auditUnlocked ? null : 'Start an antibiotic before running a kidney & dose check.',
       badge: simTimeH >= LAB_TIMELINE_H.renalShiftStartH && !flags.renalAuditCompleted ? 'DUE' : null,
     },
     {
@@ -386,7 +384,7 @@ export function evaluateToolAvailability(
       unlocked: poUnlocked,
       lockReason: poUnlocked
         ? null
-        : 'Review AST susceptibilities (Stage 4) or reach clinical stability before oral step-down.',
+        : 'Review lab sensitivities or reach clinical stability before switching to oral pills.',
       badge: stableForPo && !flags.dischargePlanLocked ? 'READY' : null,
     },
     {
@@ -400,7 +398,7 @@ export function evaluateToolAvailability(
     {
       id: 'toggle_view',
       key: '7',
-      label: activeView === 'icu' ? 'Microbiology View' : 'ICU Console View',
+      label: activeView === 'icu' ? 'Lab & Microscope' : 'Simulation',
       unlocked: true,
       lockReason: null,
       badge: 'Tab',

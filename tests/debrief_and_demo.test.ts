@@ -28,6 +28,7 @@ describe('End-to-End Autopilot Demo, Bad-Case Verification & Debrief Scoring', (
     const debrief = getDebriefResult(state);
 
     expect(state.caseEnded).toBe(true);
+    expect(state.endReason).toBe('completed_all_steps');
     expect(stageEval.allCompleted).toBe(true);
     expect(stageEval.completedCount).toBe(6);
     expect(getTotalBurden(state.population)).toBeLessThanOrEqual(
@@ -40,6 +41,16 @@ describe('End-to-End Autopilot Demo, Bad-Case Verification & Debrief Scoring', (
     expect(debrief.pillars).toHaveLength(3);
     expect(debrief.pillars.reduce((s, p) => s + p.maxPoints, 0)).toBe(100);
     expect(debrief.pillars.reduce((s, p) => s + p.points, 0)).toBe(debrief.score);
+  });
+
+  it('ends automatically with endReason = septic_shock when sepsis is left untreated', () => {
+    let state = applyAction(createInitialState(), { type: 'START_CASE', demoMode: false });
+    for (let step = 0; step < 240 && !state.caseEnded; step++) {
+      state = stepSimulation(state, 0.5);
+    }
+    expect(state.caseEnded).toBe(true);
+    expect(state.endReason).toBe('septic_shock');
+    expect(getDebriefResult(state).grade).toBe('Needs work');
   });
 
   it('produces resistant mutant amplification, clinical alarms, and a Needs work debrief on a deliberately bad case', () => {

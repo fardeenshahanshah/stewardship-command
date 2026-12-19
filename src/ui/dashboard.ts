@@ -24,6 +24,7 @@ import {
 import {
   getDebriefResult,
   getStageEvaluation,
+  type CaseEndReason,
   type SimAction,
   type SimulationState,
 } from '../state/store';
@@ -42,9 +43,9 @@ function escapeHtml(raw: string): string {
 }
 
 function formatClock(simTimeH: number): string {
-  const day = Math.floor(simTimeH / 24) + 1;
+  const day = Math.min(5, Math.floor(simTimeH / 24) + 1);
   const hourInDay = Math.floor(simTimeH % 24);
-  return `Day ${day}  ·  ${String(hourInDay).padStart(2, '0')}:00`;
+  return `Day ${day} of 5  ·  ${String(hourInDay).padStart(2, '0')}:00`;
 }
 
 function plainDrugRole(id: AntibioticId): string {
@@ -62,6 +63,36 @@ function plainDrugRole(id: AntibioticId): string {
   }
 }
 
+function describeEndReason(reason: CaseEndReason): { cls: string; text: string } {
+  switch (reason) {
+    case 'completed_all_steps':
+      return {
+        cls: 'ok',
+        text: 'Case Complete: You finished all 6 stewardship steps and locked the 7-day oral finish plan.',
+      };
+    case 'septic_shock':
+      return {
+        cls: 'danger',
+        text: 'Case Ended Early — Critical Septic Shock: Blood pressure stayed critically low and lactate stayed dangerously high for 24+ hours.',
+      };
+    case 'time_limit':
+      return {
+        cls: 'warn',
+        text: 'Case Ended — 5-Day Hospital Horizon Reached (120 hours simulated).',
+      };
+    case 'manual_end':
+      return {
+        cls: 'warn',
+        text: 'Case Ended Manually: Review your performance so far or restart to play through all 6 steps.',
+      };
+    case 'none':
+      return {
+        cls: '',
+        text: 'Simulation Summary',
+      };
+  }
+}
+
 function renderModelReferencesHtml(): string {
   return `
     <div class="about-shell">
@@ -70,81 +101,95 @@ function renderModelReferencesHtml(): string {
       </div>
 
       <article class="about-card">
-        <h2>How the Underlying Mathematical Mock Models Work</h2>
-        <p>
-          All curves and vital signs in this simulator are generated live from pure-function mathematical models updated every 0.05 simulated hours—not pre-recorded animations.
-        </p>
-        <div class="model-grid">
+        <h2>Plain-English Glossary (Key Terms Explained)</h2>
+        <p>New to hospital antibiotic terms? Here is what every abbreviation in this simulator means in everyday language:</p>
+        <div class="glossary-grid">
           <div class="model-box">
-            <h3>1. Blood Drug Level (1-Compartment PK)</h3>
-            <p>
-              IV drugs infuse steadily over 30–60 minutes, then decay exponentially. Oral Ciprofloxacin absorbs from the gut (80% bioavailability). Elimination slows as kidney function (CrCl) drops, scaled by each drug's renal clearance fraction.
-            </p>
-            <code class="formula-pill">k_e(CrCl) = (ln 2 / t½) · [(1 - f_r) + f_r · (CrCl / 90)]</code>
+            <h3>MIC (Minimum Effective Level)</h3>
+            <p><strong>Minimum Inhibitory Concentration.</strong> The lowest blood level of an antibiotic needed to stop <em>normal</em> bacteria from multiplying.</p>
           </div>
-
           <div class="model-box">
-            <h3>2. Killing Strength (Hill / Emax Curve)</h3>
-            <p>
-              Antibiotic killing follows a sigmoidal dose-response curve (Hill slope H = 2.2). Normal bacteria are killed strongly above MIC, whereas resistant mutants require concentrations above MPC.
-            </p>
-            <code class="formula-pill">Kill(C, m) = E_max · (C / m)^H / [(C / m)^H + 1]</code>
+            <h3>MPC (Safe Target Against Superbugs)</h3>
+            <p><strong>Mutant Prevention Concentration.</strong> A higher drug level needed to also stop tougher, first-step drug-resistant mutants from surviving.</p>
           </div>
-
           <div class="model-box">
-            <h3>3. Bacterial Populations (3-Group RK4 ODE)</h3>
-            <p>
-              Solved via 4th-order Runge-Kutta for Susceptible (S), Dormant Persisters (P), and Resistant Mutants (R), including logistic carrying capacity (10⁹), saturable neutrophil clearance, phenotypic switching (S ↔ P), and amplified mutation inside the MIC–MPC window.
-            </p>
-            <code class="formula-pill">dR/dt = r_R · g(N) · R + μ(C) · S - (Kill_R + Immune) · R</code>
+            <h3>Superbug Danger Zone (MSW)</h3>
+            <p><strong>Mutant Selection Window.</strong> The amber zone between MIC and MPC. Here, the drug kills normal bacteria but leaves resistant mutants alive to take over.</p>
           </div>
-
           <div class="model-box">
-            <h3>4. Vitals, Kidneys &amp; Gut Flora</h3>
-            <p>
-              Total bacterial burden (log₁₀ CFU/mL) smoothly drives fever, blood pressure (MAP), lactate, and WBC. Kidney clearance models a transient Day 3 sepsis AKI dip plus nephrotoxin penalties; Gut Flora is a synthetic 0–100% diversity index scaled by antibiotic spectrum width.
-            </p>
-            <code class="formula-pill">Severity = clamp((log₁₀(S+P+R) - 2.0) / 6.3, 0, 1)</code>
+            <h3>CFU/mL (Bacteria Count)</h3>
+            <p><strong>Colony-Forming Units per milliliter.</strong> How many live bacteria are in a tiny drop of fluid—shown on a power-of-10 scale (10⁶ = 1 million; below 10² = cleared).</p>
+          </div>
+          <div class="model-box">
+            <h3>Hiding Bacteria (Persisters)</h3>
+            <p>A small group of bacteria that go temporarily "asleep." Because antibiotics mainly kill dividing cells, persisters clear more slowly and create a second, flatter drop on the chart.</p>
+          </div>
+          <div class="model-box">
+            <h3>CrCl (Kidney Filtration Speed)</h3>
+            <p><strong>Creatinine Clearance (mL/min).</strong> Measures how fast the kidneys filter waste and antibiotics out of the blood. Below 50 mL/min, many drugs build up unless doses are adjusted.</p>
+          </div>
+          <div class="model-box">
+            <h3>Gram Stain &amp; Sensitivity Report (AST)</h3>
+            <p><strong>Gram Stain (12h)</strong> gives an early clue about the bacteria family. The <strong>Sensitivity Report (34h)</strong> tests which exact antibiotics kill the infection so you can switch to a gentler targeted drug.</p>
+          </div>
+          <div class="model-box">
+            <h3>Gut Microbiome &amp; C. diff Risk</h3>
+            <p>Wide-net antibiotics wipe out helpful gut bacteria alongside bad ones. Losing healthy gut flora opens the door for <em>Clostridioides difficile</em> (C. diff), a dangerous gut infection.</p>
           </div>
         </div>
       </article>
 
       <article class="about-card">
-        <h2>Important Simplifying Assumptions &amp; Clinical Caveats</h2>
+        <h2>How the Simulator Works (4 Simple Steps)</h2>
+        <p>Every chart and meter updates live from simple mathematical rules every 3 simulated minutes (0.05 hours)—nothing is pre-recorded:</p>
+        <div class="model-grid">
+          <div class="model-box">
+            <h3>1. How Drug Levels Rise &amp; Fall</h3>
+            <p>Each IV dose raises blood drug levels over 30–60 minutes; oral pills absorb smoothly from the stomach. Between doses, drug levels fall faster when kidneys are healthy and slower when kidney filtration (CrCl) dips.</p>
+          </div>
+          <div class="model-box">
+            <h3>2. How Strongly the Drug Kills</h3>
+            <p>Above the green <strong>MIC</strong> line, normal bacteria die rapidly. Above the amber <strong>MPC</strong> line, resistant mutants are blocked too. Above the red <strong>Safety Limit</strong>, drug build-up stresses the kidneys.</p>
+          </div>
+          <div class="model-box">
+            <h3>3. How 3 Bacteria Groups Compete</h3>
+            <p>Normal bacteria grow fastest, hiding persisters wake up slowly, and resistant mutants grow slightly slower—unless the drug sits in the amber Danger Zone and clears out their normal competitors.</p>
+          </div>
+          <div class="model-box">
+            <h3>4. How Patient Health Reacts</h3>
+            <p>High bacteria counts push fever up, drop blood pressure (septic shock risk), and raise lactate. Clearing the infection reverses those vitals, while narrower antibiotics let healthy gut flora recover.</p>
+          </div>
+        </div>
+
+        <details class="math-details">
+          <summary>Optional: View the underlying mathematical equations</summary>
+          <div class="formula-list">
+            <code class="formula-pill">Kidney-scaled drug clearance:  k_e(CrCl) = (ln 2 / t½) · [(1 - f_r) + f_r · (CrCl / 90)]</code>
+            <code class="formula-pill">Hill / Emax kill rate:         Kill(C, m) = E_max · (C / m)^2.2 / [(C / m)^2.2 + 1]</code>
+            <code class="formula-pill">Resistant mutant ODE (RK4):    dR/dt = r_R · (1 - N/K) · R + μ(C) · S - (Kill_R + Immune) · R</code>
+            <code class="formula-pill">Sepsis severity mapping:       Severity = clamp((log₁₀(S + P + R) - 2.0) / 6.3, 0, 1)</code>
+          </div>
+        </details>
+      </article>
+
+      <article class="about-card">
+        <h2>How This Differs from a Real Hospital</h2>
         <ul class="assumption-list">
-          <li>
-            <strong>Mutant Selection Window (MSW) vs. Real Hospital Practice:</strong> The MSW concept (MIC to MPC) is well documented in microbiology and animal research, but hospital labs do <em>not</em> routinely report MPC—only MIC. Clinically, keeping blood levels above MPC 100% of the time can cause toxicity for many drugs, so hospitals rely on class-specific PK/PD targets (such as %fT &gt; MIC for β-lactams or AUC/MIC for vancomycin and fluoroquinolones).
-          </li>
-          <li>
-            <strong>Single-Step Mutation vs. Plasmid Resistance:</strong> This ODE models single-step chromosomal mutation inside one patient. Real hospital antimicrobial resistance also spreads via mobile plasmids and horizontal gene transfer between bacteria.
-          </li>
-          <li>
-            <strong>Synthetic Gut Microbiome Index:</strong> Real hospitals do not have a live bedside "% gut flora" monitor; clinicians estimate collateral damage from antibiotic spectrum/duration and test stool for <em>Clostridioides difficile</em> if diarrhea develops. Research studies measure microbiome diversity via DNA sequencing (Shannon Diversity Index).
-          </li>
-          <li>
-            <strong>Mock Parameters &amp; Fixed Lab Timeline:</strong> Drug half-lives, volumes of distribution, MIC/MPC values, and the 12h/22h/34h lab turnaround times are simplified educational approximations designed for interactive clarity rather than individual patient dosing.
-          </li>
+          <li><strong>Hospitals measure MIC, not MPC:</strong> The Mutant Selection Window (MIC to MPC) is well documented in lab research, but hospital labs only report MIC. Real bedside dosing uses drug-class targets (like time above MIC or daily AUC/MIC) so doses stay effective without causing toxicity.</li>
+          <li><strong>There is no live "% Gut Flora" monitor:</strong> Our 0–100% gut flora meter is a teaching aid inspired by research DNA diversity scores. Real clinicians judge gut risk from antibiotic spectrum, duration, and C. diff stool tests.</li>
+          <li><strong>Simplified resistance mechanism:</strong> This model simulates single-step mutations inside one patient. In real hospitals, bacteria also share resistance genes on mobile plasmids.</li>
+          <li><strong>Educational mock values:</strong> Drug half-lives, toxicity limits, and exact 12h / 22h / 34h lab times are simplified approximations for clear learning.</li>
         </ul>
       </article>
 
       <article class="about-card">
         <h2>Scientific &amp; Clinical References</h2>
         <ol class="ref-list">
-          <li>
-            <strong>Zhao X, Drlica K.</strong> (2001). <em>Restricting the selection of antibiotic-resistant mutants: a general strategy derived from fluoroquinolone studies.</em> Clinical Infectious Diseases, 33(Suppl 3), S147–S156.
-          </li>
-          <li>
-            <strong>Drusano GL.</strong> (2004). <em>Antimicrobial pharmacodynamics: critical interactions of 'bug and drug'.</em> Nature Reviews Microbiology, 2(4), 289–300.
-          </li>
-          <li>
-            <strong>Balaban NQ, Helaine S, Lewis K, et al.</strong> (2019). <em>Definitions and guidelines for research on antibiotic persistence.</em> Nature Reviews Microbiology, 17(7), 441–448.
-          </li>
-          <li>
-            <strong>Evans L, Rhodes A, Alhazzani W, et al.</strong> (2021). <em>Surviving Sepsis Campaign: International Guidelines for Management of Sepsis and Septic Shock 2021.</em> Intensive Care Medicine, 47, 1181–1247.
-          </li>
-          <li>
-            <strong>Barlam TF, Cosgrove SE, Abbo LM, et al.</strong> (2016). <em>Implementing an Antibiotic Stewardship Program: Guidelines by the Infectious Diseases Society of America (IDSA) and SHEA.</em> Clinical Infectious Diseases, 62(10), e51–e77.
-          </li>
+          <li><strong>Zhao X, Drlica K. (2001)</strong> — <em>Clinical Infectious Diseases</em>: Introduces the Mutant Selection Window (MIC–MPC) concept for limiting resistant mutant growth.</li>
+          <li><strong>Drusano GL. (2004)</strong> — <em>Nature Reviews Microbiology</em>: Classic overview of how blood drug curves (PK) interact with bacterial killing (PD).</li>
+          <li><strong>Balaban NQ et al. (2019)</strong> — <em>Nature Reviews Microbiology</em>: Consensus framework explaining antibiotic-tolerant dormant persister cells.</li>
+          <li><strong>Evans L et al. (2021)</strong> — <em>Surviving Sepsis Campaign Guidelines</em>: Evidence-based standards for blood cultures before antibiotics and rapid sepsis treatment.</li>
+          <li><strong>Barlam TF et al. (2016)</strong> — <em>IDSA / SHEA Antimicrobial Stewardship Guidelines</em>: Best practices for narrowing broad therapy and switching stabilized patients from IV to oral pills.</li>
         </ol>
       </article>
     </div>
@@ -167,7 +212,14 @@ export class ClinicalDashboardUI {
   private selectedIntervalH: number = ANTIBIOTICS.pip_tazo.defaultIntervalH;
   private whyOpen = false;
   private startAboutOpen = false;
+
+  // Strict memoization keys so 60fps animation ticks NEVER destroy clickable DOM elements!
+  private lastPillarsKey = '';
+  private lastStepDotsKey = '';
+  private lastCoachKey = '';
+  private lastActionTabsKey = '';
   private lastActionKey = '';
+  private lastToastKey = '';
   private lastDebriefOpen = false;
   private lastLabViewKey = '';
   private lastLabAlertId: number | null = null;
@@ -206,6 +258,9 @@ export class ClinicalDashboardUI {
   private aboutModalEl!: HTMLElement;
   private debriefModalEl!: HTMLElement;
 
+  // Latest state reference for delegated click handlers
+  private latestState: SimulationState | null = null;
+
   constructor(
     root: HTMLElement,
     onUserAction: (action: SimAction) => void,
@@ -215,6 +270,20 @@ export class ClinicalDashboardUI {
     this.onUserAction = onUserAction;
     this.onUnlockAudio = onUnlockAudio;
     this.mountShell();
+  }
+
+  private resetRenderCaches(): void {
+    this.actionTab = 'auto';
+    this.whyOpen = false;
+    this.lastPillarsKey = '';
+    this.lastStepDotsKey = '';
+    this.lastCoachKey = '';
+    this.lastActionTabsKey = '';
+    this.lastActionKey = '';
+    this.lastToastKey = '';
+    this.lastLabViewKey = '';
+    this.lastLabAlertId = null;
+    this.lastAutoStagePreset = 0;
   }
 
   private mountShell(): void {
@@ -247,7 +316,7 @@ export class ClinicalDashboardUI {
           </div>
 
           <div class="start-patient-strip">
-            <strong>Your Patient:</strong> A 64-year-old woman admitted with a severe urinary tract infection (fever 39.2 °C, low blood pressure, and high bacteria load). Follow 6 guided steps—or watch the autopilot demo run the full case in 20 seconds.
+            <strong>How the Case Works:</strong> You care for a 64-year-old woman with a severe urinary tract infection over up to 5 days. The simulation ends—and opens your Report Card—when you complete all 6 steps, reach Day 5, or if prolonged critical septic shock occurs.
           </div>
 
           <div class="start-actions">
@@ -262,7 +331,7 @@ export class ClinicalDashboardUI {
         <header class="top-bar">
           <div class="top-group">
             <span class="brand-title">Antibiotic Stewardship Simulator</span>
-            <span id="hud-clock" class="clock-pill mono">Day 1 · 00:00</span>
+            <span id="hud-clock" class="clock-pill mono">Day 1 of 5 · 00:00</span>
             <span id="hud-demo-badge" class="demo-pill hidden">AUTOPILOT DEMO</span>
           </div>
 
@@ -302,7 +371,7 @@ export class ClinicalDashboardUI {
                   <div class="chart-legend">
                     <span class="legend-item"><span class="legend-dot" style="background:#0284c7;"></span>Drug Level</span>
                     <span class="legend-item"><span class="legend-dot" style="background:#d97706;"></span>Danger Zone</span>
-                    <span id="drug-header-pill" class="status-badge badge-info">No Drug Yet</span>
+                    <span id="drug-header-pill" class="status-badge badge-info">No Drug Active</span>
                   </div>
                 </div>
                 <div class="chart-wrap">
@@ -336,6 +405,7 @@ export class ClinicalDashboardUI {
                     <h2 class="chart-title">Live Bacteria Microscope</h2>
                     <p class="chart-subtitle">Visual snapshot of normal (green), hiding (amber), and superbug (red) bacteria.</p>
                   </div>
+                  <button id="btn-back-to-sim" class="top-btn" type="button">← Back to Charts</button>
                 </div>
                 <div class="colony-wrap">
                   <canvas id="canvas-colony"></canvas>
@@ -368,7 +438,7 @@ export class ClinicalDashboardUI {
             <div id="action-area" class="action-area"></div>
 
             <div id="toast-bar" class="toast-bar info">
-              Start by drawing a blood sample so the lab can identify the bacteria.
+              Step 1: Click "Draw Blood Sample (Cultures)" above to begin lab testing.
             </div>
           </aside>
         </main>
@@ -392,14 +462,14 @@ export class ClinicalDashboardUI {
       <div id="about-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Model and References">
         <div class="modal-card" style="max-width:860px;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;">
-            <h2 style="margin:0;font-size:22px;">Model, Assumptions &amp; References</h2>
+            <h2 style="margin:0;font-size:22px;">Model, Glossary &amp; References</h2>
             <button id="btn-close-about-modal" class="top-btn" type="button">Close</button>
           </div>
           ${renderModelReferencesHtml()}
         </div>
       </div>
 
-      <div id="debrief-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Simulation Scorecard">
+      <div id="debrief-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Simulation Report Card">
         <div id="debrief-card" class="modal-card"></div>
       </div>
     `;
@@ -440,7 +510,7 @@ export class ClinicalDashboardUI {
     this.popViz = new PopulationChartCanvas(this.q<HTMLCanvasElement>('#canvas-pop'));
     this.colonyViz = new ColonyVisualizerCanvas(this.q<HTMLCanvasElement>('#canvas-colony'));
 
-    this.bindStaticEvents();
+    this.bindStaticAndDelegatedEvents();
   }
 
   private q<T extends HTMLElement = HTMLElement>(selector: string): T {
@@ -449,12 +519,12 @@ export class ClinicalDashboardUI {
     return el;
   }
 
-  private bindStaticEvents(): void {
+  private bindStaticAndDelegatedEvents(): void {
     this.q('#btn-enter-console').addEventListener('click', () => {
       this.onUnlockAudio();
       this.startAboutOpen = false;
       this.aboutModalEl.classList.add('hidden');
-      this.actionTab = 'auto';
+      this.resetRenderCaches();
       this.onUserAction({ type: 'START_CASE', demoMode: false });
     });
 
@@ -462,7 +532,7 @@ export class ClinicalDashboardUI {
       this.onUnlockAudio();
       this.startAboutOpen = false;
       this.aboutModalEl.classList.add('hidden');
-      this.actionTab = 'auto';
+      this.resetRenderCaches();
       this.onUserAction({ type: 'START_CASE', demoMode: true });
     });
 
@@ -485,6 +555,9 @@ export class ClinicalDashboardUI {
     this.tabAboutBtn.addEventListener('click', () =>
       this.onUserAction({ type: 'SET_VIEW', view: 'about' }),
     );
+    this.q('#btn-back-to-sim').addEventListener('click', () =>
+      this.onUserAction({ type: 'SET_VIEW', view: 'icu' }),
+    );
 
     this.pauseBtn.addEventListener('click', () => {
       const isPaused = this.pauseBtn.dataset.paused === 'true';
@@ -496,7 +569,7 @@ export class ClinicalDashboardUI {
       this.onUserAction({ type: 'TOGGLE_SOUND' });
     });
     this.q('#hud-restart-btn').addEventListener('click', () => {
-      this.actionTab = 'auto';
+      this.resetRenderCaches();
       this.onUserAction({ type: 'RESET_CASE', demoMode: false, autoStart: true });
     });
     this.endBtn.addEventListener('click', () => this.onUserAction({ type: 'END_CASE' }));
@@ -505,8 +578,167 @@ export class ClinicalDashboardUI {
       this.onUserAction({ type: 'SET_PAUSED', paused: false }),
     );
     this.q('#btn-restart-pause').addEventListener('click', () => {
-      this.actionTab = 'auto';
+      this.resetRenderCaches();
       this.onUserAction({ type: 'RESET_CASE', demoMode: false, autoStart: true });
+    });
+
+    // Delegated click handler for Coach box ("Why does this step matter?")
+    this.coachBoxEl.addEventListener('click', (e) => {
+      const target = (e.target as HTMLElement | null)?.closest('#btn-why-step');
+      if (!target || !this.latestState) return;
+      this.whyOpen = !this.whyOpen;
+      this.lastCoachKey = '';
+      this.renderCoach(this.latestState, getStageEvaluation(this.latestState));
+    });
+
+    // Delegated click handler for Action Tabs (Next Step / Drugs / Labs / Kidneys)
+    this.actionTabsEl.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-action-tab]');
+      if (!btn || !this.latestState) return;
+      this.actionTab = btn.dataset.actionTab as ActionTabMode;
+      this.lastActionTabsKey = '';
+      this.lastActionKey = '';
+      this.renderActionPanel(this.latestState, getStageEvaluation(this.latestState));
+    });
+
+    // Delegated click handler for Action Area controls
+    this.actionAreaEl.addEventListener('click', (e) => {
+      const el = e.target as HTMLElement | null;
+      if (!el || !this.latestState) return;
+      const state = this.latestState;
+
+      const drugBtn = el.closest<HTMLButtonElement>('[data-drug-id]');
+      if (drugBtn) {
+        const id = drugBtn.dataset.drugId as AntibioticId;
+        this.selectedDrugId = id;
+        this.selectedDoseMg = ANTIBIOTICS[id].defaultDoseMg;
+        this.selectedIntervalH = ANTIBIOTICS[id].defaultIntervalH;
+        this.lastActionKey = '';
+        this.renderActionPanel(state, getStageEvaluation(state));
+        return;
+      }
+
+      const doseBtn = el.closest<HTMLButtonElement>('[data-dose]');
+      if (doseBtn) {
+        this.selectedDoseMg = Number(doseBtn.dataset.dose);
+        this.lastActionKey = '';
+        this.renderActionPanel(state, getStageEvaluation(state));
+        return;
+      }
+
+      const intBtn = el.closest<HTMLButtonElement>('[data-interval]');
+      if (intBtn) {
+        this.selectedIntervalH = Number(intBtn.dataset.interval);
+        this.lastActionKey = '';
+        this.renderActionPanel(state, getStageEvaluation(state));
+        return;
+      }
+
+      if (el.closest('#btn-draw-cultures')) {
+        this.onUserAction({ type: 'DRAW_CULTURES' });
+        return;
+      }
+
+      if (el.closest('#btn-apply-regimen')) {
+        this.onUserAction({
+          type: 'ORDER_ANTIBIOTIC',
+          drugId: this.selectedDrugId,
+          doseMg: this.selectedDoseMg,
+          intervalH: this.selectedIntervalH,
+        });
+        // After giving a drug, switch to Charts so the user immediately sees the impact!
+        if (state.activeView !== 'icu') {
+          this.onUserAction({ type: 'SET_VIEW', view: 'icu' });
+        }
+        this.actionTab = 'auto';
+        this.lastActionTabsKey = '';
+        this.lastActionKey = '';
+        return;
+      }
+
+      if (el.closest('#btn-stop-regimen')) {
+        this.onUserAction({ type: 'STOP_ANTIBIOTIC' });
+        return;
+      }
+
+      if (el.closest('#btn-review-labs')) {
+        const report = evaluateLabReport(state.lab, state.simTimeH);
+        this.onUserAction({ type: 'REVIEW_LABS' });
+        if (report.astReady) {
+          // Immediately guide the learner straight to Drugs with Ceftriaxone pre-selected!
+          this.selectedDrugId = 'ceftriaxone';
+          this.selectedDoseMg = ANTIBIOTICS.ceftriaxone.defaultDoseMg;
+          this.selectedIntervalH = ANTIBIOTICS.ceftriaxone.defaultIntervalH;
+          this.actionTab = 'drugs';
+          this.lastActionTabsKey = '';
+          this.lastActionKey = '';
+          this.onUserAction({ type: 'SET_VIEW', view: 'icu' });
+        }
+        return;
+      }
+
+      if (el.closest('#btn-goto-drugs-ceft')) {
+        this.selectedDrugId = 'ceftriaxone';
+        this.selectedDoseMg = ANTIBIOTICS.ceftriaxone.defaultDoseMg;
+        this.selectedIntervalH = ANTIBIOTICS.ceftriaxone.defaultIntervalH;
+        this.actionTab = 'drugs';
+        this.lastActionTabsKey = '';
+        this.lastActionKey = '';
+        this.onUserAction({ type: 'SET_VIEW', view: 'icu' });
+        return;
+      }
+
+      if (el.closest('#btn-run-kidney-audit')) {
+        this.onUserAction({ type: 'RUN_PKPD_AUDIT' });
+        return;
+      }
+
+      if (el.closest('#btn-switch-po')) {
+        this.onUserAction({
+          type: 'ORDER_ANTIBIOTIC',
+          drugId: 'ciprofloxacin',
+          doseMg: 250,
+          intervalH: 12,
+        });
+        if (state.activeView !== 'icu') {
+          this.onUserAction({ type: 'SET_VIEW', view: 'icu' });
+        }
+        return;
+      }
+
+      if (el.closest('#btn-lock-plan')) {
+        this.onUserAction({ type: 'LOCK_DISCHARGE_PLAN' });
+        return;
+      }
+
+      if (el.closest('#btn-open-scorecard')) {
+        this.onUserAction({ type: 'END_CASE' });
+      }
+    });
+
+    // Delegated click handler for floating Lab Alert Pop-up
+    this.labPopupEl.addEventListener('click', (e) => {
+      const el = e.target as HTMLElement | null;
+      if (!el || !this.latestState) return;
+      const alert = this.latestState.labAlert;
+
+      if (el.closest('#btn-popup-dismiss') || el.closest('#btn-popup-later')) {
+        this.onUserAction({ type: 'DISMISS_LAB_ALERT' });
+        return;
+      }
+
+      if (el.closest('#btn-popup-review-labs')) {
+        this.actionTab = 'labs';
+        this.lastActionTabsKey = '';
+        this.lastActionKey = '';
+        // Always navigate to Lab & Microscope so the user sees the full lab report!
+        this.onUserAction({ type: 'SET_VIEW', view: 'micro' });
+        if (alert && (alert.milestone === 'gram' || alert.milestone === 'ast')) {
+          this.onUserAction({ type: 'REVIEW_LABS' });
+        } else {
+          this.onUserAction({ type: 'DISMISS_LAB_ALERT' });
+        }
+      }
     });
   }
 
@@ -521,6 +753,7 @@ export class ClinicalDashboardUI {
   }
 
   syncState(state: SimulationState): void {
+    this.latestState = state;
     this.startScreenEl.classList.toggle('hidden', state.started);
     this.consoleShellEl.classList.toggle('hidden', !state.started);
     this.aboutModalEl.classList.toggle('hidden', state.started || !this.startAboutOpen);
@@ -537,14 +770,16 @@ export class ClinicalDashboardUI {
       this.selectedDrugId = 'ceftriaxone';
       this.selectedDoseMg = ANTIBIOTICS.ceftriaxone.defaultDoseMg;
       this.selectedIntervalH = ANTIBIOTICS.ceftriaxone.defaultIntervalH;
+      this.whyOpen = false;
     } else if (stageEval.currentStageId <= 2 && this.lastAutoStagePreset !== 2) {
       this.lastAutoStagePreset = 2;
       this.selectedDrugId = 'pip_tazo';
       this.selectedDoseMg = ANTIBIOTICS.pip_tazo.defaultDoseMg;
       this.selectedIntervalH = ANTIBIOTICS.pip_tazo.defaultIntervalH;
+      this.whyOpen = false;
     }
 
-    // Top bar
+    // Top bar (lightweight textContent/class toggles only)
     this.clockEl.textContent = formatClock(state.simTimeH);
     this.demoPillEl.classList.toggle('hidden', !state.demoMode);
 
@@ -571,7 +806,7 @@ export class ClinicalDashboardUI {
       this.alertTextEl.textContent = `Alert: ${state.physiology.alarmReason}`;
     }
 
-    // Views (hide pillars + guide when reading full-width Model & References page)
+    // Views
     const isAbout = state.activeView === 'about';
     this.pillarsGridEl.classList.toggle('hidden', isAbout);
     this.guidePanelEl.classList.toggle('hidden', isAbout);
@@ -611,16 +846,12 @@ export class ClinicalDashboardUI {
     // Floating Lab Result Ready Pop-up
     this.renderLabAlertPopup(state);
 
-    // Right Guide Panel
+    // Right Guide Panel (all memoized so clicks are NEVER interrupted!)
     if (!isAbout) {
       this.renderStepDots(stageEval);
       this.renderCoach(state, stageEval);
       this.renderActionPanel(state, stageEval);
-    }
-
-    if (state.feedback) {
-      this.toastBarEl.className = `toast-bar ${state.feedback.tone}`;
-      this.toastBarEl.textContent = state.feedback.text;
+      this.renderToast(state);
     }
 
     // Overlays
@@ -632,6 +863,18 @@ export class ClinicalDashboardUI {
       this.renderDebrief(state);
     }
     this.lastDebriefOpen = state.debriefOpen;
+  }
+
+  private renderToast(state: SimulationState): void {
+    const tone = state.feedback ? state.feedback.tone : 'info';
+    const text = state.feedback
+      ? state.feedback.text
+      : 'Step 1: Click "Draw Blood Sample (Cultures)" above to begin lab testing.';
+    const key = `${tone}|${text}`;
+    if (key === this.lastToastKey) return;
+    this.lastToastKey = key;
+    this.toastBarEl.className = `toast-bar ${tone}`;
+    this.toastBarEl.textContent = text;
   }
 
   private renderLabAlertPopup(state: SimulationState): void {
@@ -659,26 +902,11 @@ export class ClinicalDashboardUI {
       <p class="lab-popup-body">${escapeHtml(alert.summary)}</p>
       <div class="lab-popup-actions">
         <button id="btn-popup-review-labs" class="btn-primary" style="padding:8px 14px;font-size:13.5px;" type="button">
-          ${alert.milestone === 'ast' ? 'Open Sensitivity Report' : 'Review Lab Result'}
+          ${alert.milestone === 'ast' ? 'Open Sensitivity Report' : 'Open Lab &amp; Review'}
         </button>
         <button id="btn-popup-later" class="top-btn" type="button">Later</button>
       </div>
     `;
-
-    this.labPopupEl.querySelector('#btn-popup-dismiss')?.addEventListener('click', () => {
-      this.onUserAction({ type: 'DISMISS_LAB_ALERT' });
-    });
-    this.labPopupEl.querySelector('#btn-popup-later')?.addEventListener('click', () => {
-      this.onUserAction({ type: 'DISMISS_LAB_ALERT' });
-    });
-    this.labPopupEl.querySelector('#btn-popup-review-labs')?.addEventListener('click', () => {
-      this.actionTab = 'labs';
-      this.lastActionKey = '';
-      if (alert.milestone === 'ast') {
-        this.onUserAction({ type: 'SET_VIEW', view: 'micro' });
-      }
-      this.onUserAction({ type: 'REVIEW_LABS' });
-    });
   }
 
   private renderThreePillars(state: SimulationState): void {
@@ -687,6 +915,27 @@ export class ClinicalDashboardUI {
     const clearedPct = getClearancePercent(state.population);
     const logClearPerDay = getLogClearancePerDay(state.population, state.pk.plasmaMgL, drug);
     const totalBurden = getTotalBurden(state.population);
+    const resPct = Math.round(getResistantFraction(state.population) * 100);
+    const zone = classifyMswZone(state.pk.plasmaMgL, drug);
+    const crCl = Math.round(p.crCl);
+    const flora = Math.round(p.microbiomeIndex);
+
+    const key = [
+      clearedPct.toFixed(1),
+      logClearPerDay.toFixed(1),
+      p.tempC.toFixed(1),
+      Math.round(p.map),
+      p.lactate.toFixed(1),
+      totalBurden <= 100 ? 'c' : totalBurden >= 1e8 ? 's' : 'm',
+      resPct,
+      zone,
+      drug?.id ?? 'none',
+      crCl,
+      flora,
+    ].join('|');
+
+    if (key === this.lastPillarsKey) return;
+    this.lastPillarsKey = key;
 
     // 1. Infection & Sepsis Shock Pillar
     let shockBadgeText = 'Stable';
@@ -725,8 +974,6 @@ export class ClinicalDashboardUI {
     }
 
     // 2. Superbug Creation Pillar
-    const resPct = Math.round(getResistantFraction(state.population) * 100);
-    const zone = classifyMswZone(state.pk.plasmaMgL, drug);
     let sbBadgeText = 'Low Risk';
     let sbBadgeClass = 'badge-ok';
     let sbCardClass = 'status-ok';
@@ -762,10 +1009,7 @@ export class ClinicalDashboardUI {
     }
 
     // 3. Patient Health (Kidneys & Gut Microbiome) Pillar
-    const crCl = Math.round(p.crCl);
-    const flora = Math.round(p.microbiomeIndex);
     const kidneyPct = Math.max(8, Math.min(100, Math.round((crCl / 90) * 100)));
-
     const kidneyNote = crCl < 35 ? 'Kidney Stress' : crCl < 50 ? 'Mild AKI Dip' : 'Healthy';
     const kidneyMeter = crCl < 35 ? 'meter-red' : crCl < 50 ? 'meter-amber' : 'meter-blue';
     const floraNote = flora < 42 ? 'High C. diff Risk' : flora < 68 ? 'Disrupted' : 'Protected';
@@ -832,6 +1076,12 @@ export class ClinicalDashboardUI {
   }
 
   private renderStepDots(stageEval: ReturnType<typeof getStageEvaluation>): void {
+    const key = stageEval.stages
+      .map((s) => `${s.id}:${s.completed}:${s.completedAtH !== null ? s.completedAtH.toFixed(0) : '-'}`)
+      .join('|') + `|cur:${stageEval.currentStageId}|all:${stageEval.allCompleted}`;
+    if (key === this.lastStepDotsKey) return;
+    this.lastStepDotsKey = key;
+
     this.stepDotsEl.innerHTML = stageEval.stages
       .map((s) => {
         const isCurrent = !stageEval.allCompleted && s.id === stageEval.currentStageId;
@@ -856,6 +1106,15 @@ export class ClinicalDashboardUI {
   ): void {
     const activeStage =
       stageEval.stages.find((s) => s.id === stageEval.currentStageId) ?? stageEval.stages[5]!;
+    const key = [
+      activeStage.id,
+      state.demoMode,
+      state.demoNarration ?? '',
+      stageEval.mentorHint,
+      this.whyOpen,
+    ].join('|');
+    if (key === this.lastCoachKey) return;
+    this.lastCoachKey = key;
 
     this.coachBoxEl.innerHTML = `
       <h2 class="coach-title">${escapeHtml(activeStage.title)}</h2>
@@ -865,16 +1124,11 @@ export class ClinicalDashboardUI {
           ? `<div class="demo-callout"><strong>Autopilot:</strong> ${escapeHtml(state.demoNarration)}</div>`
           : `<div class="coach-hint">${escapeHtml(stageEval.mentorHint)}</div>`
       }
-      <button id="btn-why-step" class="why-btn" type="button">
+      <button id="btn-why-step" class="why-btn" type="button" aria-expanded="${this.whyOpen}">
         ${this.whyOpen ? 'Hide explanation' : 'Why does this step matter?'}
       </button>
       ${this.whyOpen ? `<div class="why-body">${escapeHtml(activeStage.whyNote)}</div>` : ''}
     `;
-
-    this.coachBoxEl.querySelector('#btn-why-step')?.addEventListener('click', () => {
-      this.whyOpen = !this.whyOpen;
-      this.renderCoach(state, stageEval);
-    });
   }
 
   private renderActionPanel(
@@ -884,43 +1138,68 @@ export class ClinicalDashboardUI {
     const report = evaluateLabReport(state.lab, state.simTimeH);
     const stable = isStableForOralSwitch(state.physiology, state.population);
 
-    const tabs: Array<{ id: ActionTabMode; label: string }> = [
-      { id: 'auto', label: 'Next Step' },
-      { id: 'drugs', label: 'Drugs' },
-      { id: 'labs', label: 'Labs' },
-      { id: 'kidneys', label: 'Kidneys' },
-    ];
+    // Memoize Action Tabs separately so clicking them NEVER drops events
+    const tabsKey = this.actionTab;
+    if (tabsKey !== this.lastActionTabsKey) {
+      this.lastActionTabsKey = tabsKey;
+      const tabs: Array<{ id: ActionTabMode; label: string }> = [
+        { id: 'auto', label: 'Next Step' },
+        { id: 'drugs', label: 'Drugs' },
+        { id: 'labs', label: 'Labs' },
+        { id: 'kidneys', label: 'Kidneys' },
+      ];
+      this.actionTabsEl.innerHTML = tabs
+        .map(
+          (t) => `
+          <button
+            type="button"
+            class="action-tab ${this.actionTab === t.id ? 'active' : ''}"
+            data-action-tab="${t.id}"
+          >${t.label}</button>
+        `,
+        )
+        .join('');
+    }
 
-    this.actionTabsEl.innerHTML = tabs
-      .map(
-        (t) => `
-        <button
-          type="button"
-          class="action-tab ${this.actionTab === t.id ? 'active' : ''}"
-          data-action-tab="${t.id}"
-        >${t.label}</button>
-      `,
-      )
-      .join('');
-
-    this.actionTabsEl.querySelectorAll<HTMLButtonElement>('[data-action-tab]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.actionTab = btn.dataset.actionTab as ActionTabMode;
-        this.lastActionKey = '';
-        this.renderActionPanel(state, stageEval);
-      });
-    });
+    const effectiveMode: 'drugs' | 'labs' | 'kidneys' | 'oral' | 'cultures' | 'done' =
+      this.actionTab === 'drugs'
+        ? 'drugs'
+        : this.actionTab === 'labs'
+          ? 'labs'
+          : this.actionTab === 'kidneys'
+            ? 'kidneys'
+            : stageEval.allCompleted
+              ? 'done'
+              : stageEval.currentStageId === 1
+                ? 'cultures'
+                : stageEval.currentStageId === 2
+                  ? 'drugs'
+                  : stageEval.currentStageId === 3
+                    ? 'labs'
+                    : stageEval.currentStageId === 4
+                      ? state.flags.astReviewed
+                        ? 'drugs'
+                        : 'labs'
+                      : stageEval.currentStageId === 5
+                        ? 'kidneys'
+                        : 'oral';
 
     const key = [
-      this.actionTab,
-      stageEval.currentStageId,
-      stageEval.allCompleted,
+      effectiveMode,
       this.selectedDrugId,
       this.selectedDoseMg,
       this.selectedIntervalH,
-      Math.round(state.physiology.crCl),
+      effectiveMode === 'drugs'
+        ? Math.round(state.physiology.crCl / 5) * 5
+        : Math.round(state.physiology.crCl),
+      effectiveMode === 'labs' ? Math.ceil(report.gramStainEtaH) : 0,
+      effectiveMode === 'labs' ? Math.ceil(report.astEtaH) : 0,
+      effectiveMode === 'kidneys'
+        ? Math.max(0, Math.ceil(LAB_TIMELINE_H.renalShiftStartH - state.simTimeH))
+        : 0,
       report.culturesDrawn,
       report.gramStainReady,
+      report.speciesIdReady,
       report.astReady,
       state.flags.gramStainReviewed,
       state.flags.astReviewed,
@@ -937,67 +1216,40 @@ export class ClinicalDashboardUI {
     if (key === this.lastActionKey) return;
     this.lastActionKey = key;
 
-    if (this.actionTab === 'drugs') {
+    if (effectiveMode === 'done') {
+      this.actionAreaEl.innerHTML = `
+        <button id="btn-open-scorecard" class="btn-primary" type="button" style="width:100%;">
+          Open Final Report Card
+        </button>
+      `;
+      return;
+    }
+
+    if (effectiveMode === 'cultures') {
+      this.actionAreaEl.innerHTML = `
+        <button id="btn-draw-cultures" class="btn-primary" type="button" style="width:100%;">
+          Draw Blood Sample (Cultures)
+        </button>
+      `;
+      return;
+    }
+
+    if (effectiveMode === 'drugs') {
       this.renderDrugPicker(state);
       return;
     }
-    if (this.actionTab === 'labs') {
+
+    if (effectiveMode === 'labs') {
       this.renderLabsAction(state);
       return;
     }
-    if (this.actionTab === 'kidneys') {
+
+    if (effectiveMode === 'kidneys') {
       this.renderKidneyCheckAction(state);
       return;
     }
 
-    if (stageEval.allCompleted) {
-      this.actionAreaEl.innerHTML = `
-        <button id="btn-open-scorecard" class="btn-primary" type="button" style="width:100%;">
-          Open Final Scorecard
-        </button>
-      `;
-      this.actionAreaEl.querySelector('#btn-open-scorecard')?.addEventListener('click', () => {
-        this.onUserAction({ type: 'END_CASE' });
-      });
-      return;
-    }
-
-    switch (stageEval.currentStageId) {
-      case 1:
-        this.actionAreaEl.innerHTML = `
-          <button id="btn-draw-cultures" class="btn-primary" type="button" style="width:100%;">
-            Draw Blood Sample (Cultures)
-          </button>
-        `;
-        this.actionAreaEl.querySelector('#btn-draw-cultures')?.addEventListener('click', () => {
-          this.onUserAction({ type: 'DRAW_CULTURES' });
-        });
-        break;
-
-      case 2:
-        this.renderDrugPicker(state);
-        break;
-
-      case 3:
-        this.renderLabsAction(state);
-        break;
-
-      case 4:
-        if (!state.flags.astReviewed) {
-          this.renderLabsAction(state);
-        } else {
-          this.renderDrugPicker(state);
-        }
-        break;
-
-      case 5:
-        this.renderKidneyCheckAction(state);
-        break;
-
-      case 6:
-        this.renderOralSwitchAction(state);
-        break;
-    }
+    this.renderOralSwitchAction(state);
   }
 
   private renderDrugPicker(state: SimulationState): void {
@@ -1082,91 +1334,79 @@ export class ClinicalDashboardUI {
         }
       </div>
     `;
-
-    this.actionAreaEl.querySelectorAll<HTMLButtonElement>('[data-drug-id]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const id = btn.dataset.drugId as AntibioticId;
-        this.selectedDrugId = id;
-        this.selectedDoseMg = ANTIBIOTICS[id].defaultDoseMg;
-        this.selectedIntervalH = ANTIBIOTICS[id].defaultIntervalH;
-        this.lastActionKey = '';
-        this.renderActionPanel(state, getStageEvaluation(state));
-      });
-    });
-
-    this.actionAreaEl.querySelectorAll<HTMLButtonElement>('[data-dose]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.selectedDoseMg = Number(btn.dataset.dose);
-        this.lastActionKey = '';
-        this.renderActionPanel(state, getStageEvaluation(state));
-      });
-    });
-
-    this.actionAreaEl.querySelectorAll<HTMLButtonElement>('[data-interval]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.selectedIntervalH = Number(btn.dataset.interval);
-        this.lastActionKey = '';
-        this.renderActionPanel(state, getStageEvaluation(state));
-      });
-    });
-
-    this.actionAreaEl.querySelector('#btn-apply-regimen')?.addEventListener('click', () => {
-      this.onUserAction({
-        type: 'ORDER_ANTIBIOTIC',
-        drugId: this.selectedDrugId,
-        doseMg: this.selectedDoseMg,
-        intervalH: this.selectedIntervalH,
-      });
-    });
-
-    this.actionAreaEl.querySelector('#btn-stop-regimen')?.addEventListener('click', () => {
-      this.onUserAction({ type: 'STOP_ANTIBIOTIC' });
-    });
   }
 
   private renderLabsAction(state: SimulationState): void {
     const report = evaluateLabReport(state.lab, state.simTimeH);
+
+    let actionBtnHtml = '';
+    if (!report.gramStainReady) {
+      actionBtnHtml = `
+        <button id="btn-review-labs" class="btn-primary" type="button" style="width:100%;" disabled>
+          Waiting for 12-Hour Lab Result...
+        </button>
+      `;
+    } else if (report.astReady && !state.flags.astReviewed) {
+      actionBtnHtml = `
+        <button id="btn-review-labs" class="btn-primary" type="button" style="width:100%;">
+          Confirm Lab Report &amp; Narrow Drug →
+        </button>
+      `;
+    } else if (report.astReady && state.flags.astReviewed && !state.flags.deescalatedToTargetedIv) {
+      actionBtnHtml = `
+        <button id="btn-goto-drugs-ceft" class="btn-primary" type="button" style="width:100%;">
+          Go to Drugs → Switch to Ceftriaxone
+        </button>
+      `;
+    } else if (report.astReady && state.flags.deescalatedToTargetedIv) {
+      actionBtnHtml = `
+        <button class="btn-secondary" type="button" style="width:100%;" disabled>
+          ✓ All Lab Reports Confirmed &amp; Targeted Drug Active
+        </button>
+      `;
+    } else if (!state.flags.gramStainReviewed) {
+      actionBtnHtml = `
+        <button id="btn-review-labs" class="btn-primary" type="button" style="width:100%;">
+          Confirm 12h Gram Stain Result
+        </button>
+      `;
+    } else {
+      actionBtnHtml = `
+        <button class="btn-secondary" type="button" style="width:100%;" disabled>
+          ✓ 12h Result Confirmed · Sensitivity Report in ~${Math.ceil(report.astEtaH)}h
+        </button>
+      `;
+    }
+
     this.actionAreaEl.innerHTML = `
-      <div class="mini-box">
-        <span class="k">12-Hour Preliminary Clue (Gram Stain)</span>
+      <div class="mini-box ${report.gramStainReady ? 'lab-box-ready' : ''}">
+        <span class="k">${report.gramStainReady ? '✓ Ready · ' : ''}12-Hour Preliminary Clue (Gram Stain)</span>
         <span class="v" style="font-size:13.5px;font-weight:500;">${escapeHtml(report.gramStainText)}</span>
       </div>
-      <div class="mini-box">
-        <span class="k">22-Hour Bacteria Name (Rapid ID)</span>
+      <div class="mini-box ${report.speciesIdReady ? 'lab-box-ready' : ''}">
+        <span class="k">${report.speciesIdReady ? '✓ Ready · ' : ''}22-Hour Bacteria Name (Rapid ID)</span>
         <span class="v" style="font-size:13.5px;font-weight:500;">${escapeHtml(report.speciesIdText)}</span>
       </div>
-      ${
-        report.astReady
-          ? `
-          <div class="mini-box" style="background:var(--green-soft);border-color:var(--green-border);">
-            <span class="k" style="color:var(--green-ink);">34-Hour Full Sensitivity Report Ready</span>
-            <span class="v" style="font-size:13.5px;font-weight:500;color:var(--green-ink);">
-              Targeted IV Ceftriaxone and Oral Ciprofloxacin are both effective. Open "Lab &amp; Microscope" above for full MIC details.
-            </span>
-          </div>
-        `
-          : `<div class="mini-box">
-              <span class="k">34-Hour Full Sensitivity Report</span>
-              <span class="v" style="font-size:13.5px;font-weight:500;color:var(--ink-secondary);">
-                ${report.culturesDrawn ? `Growing in lab (~${Math.ceil(report.astEtaH)}h remaining)` : 'Draw a blood sample first.'}
-              </span>
-            </div>`
-      }
-      <button id="btn-review-labs" class="btn-primary" type="button" style="width:100%;" ${
-        !report.gramStainReady ? 'disabled' : ''
-      }>
-        ${report.astReady ? 'Confirm Lab Report &amp; Narrow Drug' : 'Confirm 12h Gram Stain Result'}
-      </button>
+      <div class="mini-box ${report.astReady ? 'lab-box-ready' : ''}">
+        <span class="k">${report.astReady ? '✓ Ready · ' : ''}34-Hour Full Sensitivity Report (AST/MIC)</span>
+        <span class="v" style="font-size:13.5px;font-weight:500;">
+          ${
+            report.astReady
+              ? 'Targeted IV Ceftriaxone and Oral Ciprofloxacin are both effective. Switch to Ceftriaxone to protect gut flora.'
+              : report.culturesDrawn
+                ? `Growing in lab (~${Math.ceil(report.astEtaH)}h remaining).`
+                : 'Draw a blood sample first.'
+          }
+        </span>
+      </div>
+      ${actionBtnHtml}
     `;
-
-    this.actionAreaEl.querySelector('#btn-review-labs')?.addEventListener('click', () => {
-      this.onUserAction({ type: 'REVIEW_LABS' });
-    });
   }
 
   private renderKidneyCheckAction(state: SimulationState): void {
     const audit = runPkPdAudit(state.regimen, state.pk.plasmaMgL, state.physiology.crCl);
     const readyForAudit = state.simTimeH >= LAB_TIMELINE_H.renalShiftStartH;
+    const hoursUntilCheck = Math.max(0, Math.ceil(LAB_TIMELINE_H.renalShiftStartH - state.simTimeH));
     const drug = state.regimen ? ANTIBIOTICS[state.regimen.drugId] : null;
     const tHalf = drug ? computeEffectiveHalfLife(drug, state.physiology.crCl) : 0;
 
@@ -1193,15 +1433,19 @@ export class ClinicalDashboardUI {
         ${escapeHtml(audit.recommendation)}
       </p>
       <button id="btn-run-kidney-audit" class="btn-primary" type="button" style="width:100%;" ${
-        !state.regimen ? 'disabled' : ''
+        !state.regimen || !readyForAudit ? 'disabled' : ''
       }>
-        ${readyForAudit ? 'Confirm Kidney &amp; Dose Safety Check' : 'Run Early Dose Safety Check'}
+        ${
+          !state.regimen
+            ? 'Start an Antibiotic First'
+            : !readyForAudit
+              ? `Day 3 Kidney Check Ready in ~${hoursUntilCheck}h (Hour 52)`
+              : state.flags.renalAuditCompleted && state.flags.renalDosingVerified
+                ? '✓ Day 3 Kidney &amp; Dose Safety Verified'
+                : 'Confirm Kidney &amp; Dose Safety Check'
+        }
       </button>
     `;
-
-    this.actionAreaEl.querySelector('#btn-run-kidney-audit')?.addEventListener('click', () => {
-      this.onUserAction({ type: 'RUN_PKPD_AUDIT' });
-    });
   }
 
   private renderOralSwitchAction(state: SimulationState): void {
@@ -1236,38 +1480,29 @@ export class ClinicalDashboardUI {
         Lock 7-Day Plan &amp; Finish Case
       </button>
     `;
-
-    this.actionAreaEl.querySelector('#btn-switch-po')?.addEventListener('click', () => {
-      this.onUserAction({
-        type: 'ORDER_ANTIBIOTIC',
-        drugId: 'ciprofloxacin',
-        doseMg: 250,
-        intervalH: 12,
-      });
-    });
-
-    this.actionAreaEl.querySelector('#btn-lock-plan')?.addEventListener('click', () => {
-      this.onUserAction({ type: 'LOCK_DISCHARGE_PLAN' });
-    });
   }
 
   private renderLabTable(state: SimulationState): void {
     const report = evaluateLabReport(state.lab, state.simTimeH);
     this.labTableBoxEl.innerHTML = `
-      <div class="mini-box" style="margin-bottom:10px;">
-        <span class="k">12-Hour Gram Stain</span>
+      <div class="mini-box ${report.gramStainReady ? 'lab-box-ready' : ''}" style="margin-bottom:10px;">
+        <span class="k">${report.gramStainReady ? '✓ Ready · ' : ''}12-Hour Gram Stain</span>
         <span class="v" style="font-size:13.5px;font-weight:500;">${escapeHtml(report.gramStainText)}</span>
       </div>
-      <div class="mini-box" style="margin-bottom:12px;">
-        <span class="k">22-Hour Species Identification</span>
+      <div class="mini-box ${report.speciesIdReady ? 'lab-box-ready' : ''}" style="margin-bottom:12px;">
+        <span class="k">${report.speciesIdReady ? '✓ Ready · ' : ''}22-Hour Species Identification</span>
         <span class="v" style="font-size:13.5px;font-weight:500;">${escapeHtml(report.speciesIdText)}</span>
       </div>
       ${
         report.astReady
           ? `
+          <div class="mini-box lab-box-ready" style="margin-bottom:12px;">
+            <span class="k">✓ Ready · 34-Hour Full Antibiotic Sensitivity Report</span>
+            <span class="v" style="font-size:13.5px;font-weight:500;">Pan-susceptible E. coli confirmed. Targeted Ceftriaxone IV and oral Ciprofloxacin are effective.</span>
+          </div>
           <table class="ast-table">
             <thead>
-              <tr><th>Antibiotic</th><th>Route</th><th>Min / Safe</th><th>Result</th></tr>
+              <tr><th>Antibiotic</th><th>Route</th><th>MIC / MPC</th><th>Result</th></tr>
             </thead>
             <tbody>
               ${report.astRows
@@ -1300,6 +1535,7 @@ export class ClinicalDashboardUI {
 
   private renderDebrief(state: SimulationState): void {
     const debrief = getDebriefResult(state);
+    const outcome = describeEndReason(state.endReason);
     const badgeCls =
       debrief.grade === 'Excellent'
         ? 'badge-ok'
@@ -1311,10 +1547,12 @@ export class ClinicalDashboardUI {
     const card = this.q('#debrief-card');
 
     card.innerHTML = `
+      <div class="outcome-banner ${outcome.cls}">${escapeHtml(outcome.text)}</div>
+
       <div class="debrief-head">
         <div>
           <div class="start-kicker">Simulation Report Card · ${state.simTimeH.toFixed(1)} hours simulated</div>
-          <h2 style="margin:4px 0 10px;font-size:22px;line-height:1.35;">${escapeHtml(debrief.headline)}</h2>
+          <h2 style="margin:4px 0 10px;font-size:21px;line-height:1.35;">${escapeHtml(debrief.headline)}</h2>
           <span class="status-badge ${badgeCls}" style="font-size:13px;padding:5px 12px;">${escapeHtml(debrief.grade)}</span>
         </div>
         <div class="score-display mono">
@@ -1384,11 +1622,11 @@ export class ClinicalDashboardUI {
       this.onUserAction({ type: 'KEEP_EXPLORING' });
     });
     card.querySelector('#btn-debrief-new')?.addEventListener('click', () => {
-      this.actionTab = 'auto';
+      this.resetRenderCaches();
       this.onUserAction({ type: 'RESET_CASE', demoMode: false, autoStart: true });
     });
     card.querySelector('#btn-debrief-demo')?.addEventListener('click', () => {
-      this.actionTab = 'auto';
+      this.resetRenderCaches();
       this.onUserAction({ type: 'RESET_CASE', demoMode: true, autoStart: true });
     });
   }

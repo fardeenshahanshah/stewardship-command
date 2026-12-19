@@ -1058,18 +1058,32 @@ button:disabled {
   line-height: 1.55;
 }
 
-/* ================= LAB READY FLOATING POP-UP ================= */
+/* ================= LAB READY BOXES & FLOATING POP-UP ================= */
+.lab-box-ready {
+  background: var(--green-soft) !important;
+  border-color: var(--green-border) !important;
+}
+
+.lab-box-ready .k {
+  color: var(--green-ink) !important;
+  font-weight: 600;
+}
+
+.lab-box-ready .v {
+  color: #14532d !important;
+}
+
 .lab-popup {
   position: fixed;
-  top: 74px;
-  right: 24px;
-  width: min(400px, calc(100vw - 32px));
+  bottom: 24px;
+  left: 24px;
+  width: min(410px, calc(100vw - 32px));
   background: var(--bg-card);
   border: 1px solid var(--accent-blue-border);
   border-left: 5px solid var(--accent-blue);
   border-radius: var(--radius-md);
   padding: 16px 18px;
-  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.14);
+  box-shadow: 0 18px 44px rgba(15, 23, 42, 0.18);
   z-index: 35;
   display: flex;
   flex-direction: column;
@@ -1085,7 +1099,7 @@ button:disabled {
 @keyframes popupSlideIn {
   from {
     opacity: 0;
-    transform: translateY(-10px);
+    transform: translateY(12px);
   }
   to {
     opacity: 1;
@@ -1134,6 +1148,35 @@ button:disabled {
 }
 
 /* ================= 3-PILLAR SCORECARD GROUPS ================= */
+.outcome-banner {
+  border-radius: var(--radius-sm);
+  padding: 11px 14px;
+  font-size: 13.5px;
+  font-weight: 600;
+  margin-bottom: 18px;
+  border: 1px solid var(--border-light);
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+}
+
+.outcome-banner.ok {
+  background: var(--green-soft);
+  border-color: var(--green-border);
+  color: var(--green-ink);
+}
+
+.outcome-banner.danger {
+  background: var(--red-soft);
+  border-color: var(--red-border);
+  color: var(--red-ink);
+}
+
+.outcome-banner.warn {
+  background: var(--amber-soft);
+  border-color: var(--amber-border);
+  color: var(--amber-ink);
+}
+
 .score-pillars-strip {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -1217,6 +1260,7 @@ button:disabled {
   line-height: 1.65;
 }
 
+.glossary-grid,
 .model-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1239,9 +1283,31 @@ button:disabled {
 }
 
 .model-box p {
-  margin: 0 0 8px;
+  margin: 0;
   font-size: 13.5px;
   line-height: 1.6;
+}
+
+.math-details {
+  margin-top: 14px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+}
+
+.math-details summary {
+  cursor: pointer;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--accent-blue-hover);
+}
+
+.formula-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
 }
 
 .formula-pill {
@@ -1282,6 +1348,7 @@ button:disabled {
     position: static;
   }
   .lab-grid,
+  .glossary-grid,
   .model-grid {
     grid-template-columns: 1fr;
   }

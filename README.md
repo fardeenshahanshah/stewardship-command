@@ -65,19 +65,19 @@ src/
 ├── viz/                    High-DPI light-mode Canvas renderers (PK/PD chart, ODE chart, bright-field slide)
 ├── ui/                     Simplified 3-pillar dashboard, lab pop-up, references page & airy light CSS
 └── audio/monitorAudio.ts   Optional Web Audio clinical alert cues
-tests/                      22 Vitest unit & end-to-end simulation tests
+tests/                      23 Vitest unit & end-to-end simulation tests
 ```
 
 ---
 
 ## Test Coverage
 
-**22 / 22 tests passing** across 5 Vitest suites (`npm test`):
+**23 / 23 tests passing** across 5 Vitest suites (`npm test`):
 - `tests/pkpd.test.ts` (6 tests) — `CrCl` elimination scaling, IV infusion & PO absorption kinetics, Hill/$E_{\max}$ EC50 monotonicity, MSW classification, renal dosing audit
 - `tests/population.test.ts` (5 tests) — logistic growth, supra-MPC biphasic persister tail & eradication, MSW resistant mutant amplification, Gram-positive Vancomycin inactivity, clearance `%` & $\log_{10}$/day clearance rate
 - `tests/physiology.test.ts` (4 tests) — septic shock alarm, clinical stabilization for oral switch, Meropenem vs. Ceftriaxone gut microbiome collateral damage, synthetic ECG
 - `tests/stages.test.ts` (4 tests) — tool unlock gating, progressive lab turnaround timeline, culture-before-antibiotics tracking, lab-ready pop-up firing & dismissal at 12h/22h/34h
-- `tests/debrief_and_demo.test.ts` (3 tests) — headless end-to-end autopilot demo (`Excellent`, 3-pillar totals verified), deliberately bad MSW + nephrotoxic case (`Needs work`, score < 50), and early-abort (`Incomplete`)
+- `tests/debrief_and_demo.test.ts` (4 tests) — headless end-to-end autopilot demo (`Excellent`, `completed_all_steps`, 3-pillar totals verified), untreated critical septic shock auto-end (`septic_shock`), deliberately bad MSW + nephrotoxic case (`Needs work`, score < 50), and early-abort (`Incomplete`)
 
 ---
 

@@ -154,8 +154,9 @@ export function buildDebrief(summary: CaseSummary): DebriefResult {
       status: 'bad',
       points: 0,
       maxPoints: 10,
-      teachingPoint:
-        'Vancomycin cannot kill E. coli and adds unnecessary stress to the kidneys. Early treatment must match the likely bacteria.',
+      teachingPoint: summary.usedInactiveVancomycin
+        ? 'Vancomycin cannot kill E. coli and adds unnecessary stress to the kidneys. Early treatment must match the likely bacteria.'
+        : 'Delaying effective IV antibiotics past 14 hours lets bacteria multiply rapidly and pushes the patient toward septic shock.',
     });
   }
 
@@ -532,19 +533,19 @@ export function buildDebrief(summary: CaseSummary): DebriefResult {
   let headline: string;
   if (summary.simTimeH < 12 && summary.stagesCompleted < 2) {
     grade = 'Incomplete';
-    headline = 'Case ended early before the infection was controlled and reviewed.';
+    headline = 'You ended the simulation early before completing treatment. Restart to play through all 6 steps.';
   } else if (score >= 85) {
     grade = 'Excellent';
-    headline = 'Great job! You cleared the infection quickly, prevented superbugs, and protected kidney & gut health.';
+    headline = 'Patient recovered safely! You cleared the infection, prevented superbugs, and protected kidney & gut health.';
   } else if (score >= 70) {
     grade = 'Good';
-    headline = 'The infection improved well, with a few ways to protect kidneys, gut flora, or resistance risk even better.';
+    headline = 'The infection cleared well, with a few small opportunities to protect kidneys, gut flora, or resistance risk even better.';
   } else if (score >= 55) {
     grade = 'Acceptable';
-    headline = 'The patient stabilized, but overly broad or low drug levels left avoidable risks.';
+    headline = 'The infection improved, but staying on broad drugs too long or letting drug levels dip created extra risk for superbugs or gut harm.';
   } else {
     grade = 'Needs work';
-    headline = 'The treatment plan allowed superbugs to grow, stressed the body, or left the infection uncontrolled.';
+    headline = 'The patient remained in danger—either the infection stayed uncontrolled, superbugs took over, or kidney and gut harm became severe.';
   }
 
   const pillarMeta: Array<{ pillar: DebriefPillar; title: string; subtitle: string }> = [
